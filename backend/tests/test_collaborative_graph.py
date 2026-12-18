@@ -60,25 +60,34 @@ def test_agents_collaborate_with_app_if_available(sample_months):
     try:
         from fastapi.testclient import TestClient
         from app import app
+        from auth.jwt import get_current_user
+        from database.models import User
+        import uuid
     except ImportError:
         pytest.skip("FastAPI app auth dependencies (e.g. jose) not installed in current environment")
 
-    client = TestClient(app)
-    payload = {
-        "months": [m.model_dump() for m in sample_months],
-        "question": "Can I afford a new vehicle loan?",
-        "max_rounds": 4,
-    }
+    dummy_user = User(id=uuid.uuid4(), email="collab_test@example.com", name="Collab User")
+    app.dependency_overrides[get_current_user] = lambda: dummy_user
+    try:
+        client = TestClient(app)
+        payload = {
+            "months": [m.model_dump() for m in sample_months],
+            "question": "Can I afford a new vehicle loan?",
+            "max_rounds": 4,
+        }
 
-    response = client.post("/agents/collaborate", json=payload)
-    assert response.status_code == 200
-    data = response.json()
+        response = client.post("/agents/collaborate", json=payload)
+        assert response.status_code == 200
+        data = response.json()
 
-    assert "agents" in data
-    assert "spending" in data["agents"]
-    assert "investment" in data["agents"]
-    assert "risk" in data["agents"]
-    assert "goal" in data["agents"]
-    assert "collaboration_log" in data
-    assert "collaboration_rounds" in data
-    assert "final_answer" in data
+        assert "agents" in data
+        assert "spending" in data["agents"]
+        assert "investment" in data["agents"]
+        assert "risk" in data["agents"]
+        assert "goal" in data["agents"]
+        assert "collaboration_log" in data
+        assert "collaboration_rounds" in data
+        assert "final_answer" in data
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+

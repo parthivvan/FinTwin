@@ -1,0 +1,92 @@
+.flow {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--l);
+  color: var(--ink);
+  background: var(--soft);
+  padding: var(--pad);
+  border-radius: var(--panel);
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.flow figcaption {
+  display: grid;
+  gap: var(--s);
+  color: var(--muted);
+  font-size: var(--small);
+}
+.flow strong {
+  font: 600 var(--title) var(--font-mono);
+  letter-spacing: -0.04em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.flow svg {
+  flex: 1;
+  min-width: 150px;
+  height: 210px;
+}
+.flow dl {
+  display: grid;
+  gap: var(--l);
+  min-width: min(100%, 260px);
+  margin: 0;
+}
+.flow dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s);
+  flex-wrap: wrap;
+}
+.flow dd::before {
+  content: "";
+  display: inline-block;
+  width: var(--control-gap);
+  height: var(--control-gap);
+  border-radius: 50%;
+  background: var(--series);
+  margin-right: var(--s);
+}
+.flow dd {
+  font: 600 var(--lead) var(--font-mono);
+  margin: 0;
+}
+.flow dd,
+.flow dt {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 880px) {
+  .flow figcaption {
+    width: 100%;
+  }
+  .flow svg {
+    height: 164px;
+  }
+  .flow dl {
+    gap: var(--sm);
+    flex: auto;
+  }
+}
+@media (max-width: 560px) {
+  .flow svg {
+    height: 96px;
+    width: 100%;
+  }
+  .flow dl {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .flow svg {
+    animation: reveal-flow var(--speed) var(--ease);
+  }
+  @keyframes reveal-flow {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0);
+    }
+  }
+}

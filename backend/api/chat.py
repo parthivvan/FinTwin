@@ -49,8 +49,8 @@ class ConversationResponse(BaseModel):
 
     @classmethod
     def from_orm(cls, obj, count: int = 0):
-        c_at = obj.created_at.isoformat() if obj.created_at else ""
-        u_at = obj.updated_at.isoformat() if obj.updated_at else ""
+        c_at = obj.created_at.isoformat() + "Z" if obj.created_at else ""
+        u_at = obj.updated_at.isoformat() + "Z" if obj.updated_at else ""
         return cls(
             id=str(obj.id),
             title=obj.title,
@@ -62,8 +62,10 @@ class ConversationResponse(BaseModel):
         )
 
 
+from typing import List, Optional, Literal
+
 class ChatMessageCreate(BaseModel):
-    role: str
+    role: Literal["user", "assistant"]
     content: str
     metric: Optional[str] = None
     title: Optional[str] = None
@@ -91,7 +93,7 @@ class ChatMessageResponse(BaseModel):
             metric=obj.metric,
             title=obj.title,
             conversation_id=str(obj.conversation_id) if obj.conversation_id else None,
-            created_at=obj.created_at.isoformat() if obj.created_at else "",
+            created_at=obj.created_at.isoformat() + "Z" if obj.created_at else "",
         )
 
 
@@ -195,7 +197,12 @@ async def create_chat_message(
         try:
             c_uuid = uuid.UUID(str(message.conversation_id))
         except (ValueError, TypeError, AttributeError):
-            c_uuid = None
+            raise HTTPException(status_code=400, detail="Invalid conversation ID format")
+
+        conv = await get_conversation(db, c_uuid, current_user.id)
+        if not conv:
+            raise HTTPException(status_code=404, detail="Conversation not found or not owned by user")
+
     chat_msg = await save_chat_message(
         db,
         current_user.id,
@@ -241,6 +248,7 @@ async def clear_chat(
 @router.post("/suggested-prompts", response_model=List[SuggestedPromptItem])
 async def get_suggested_prompts(
     months: List[FinancialMonth],
+    current_user: User = Depends(get_current_user),
 ):
     profile = twin_engine.build_profile(months)
     prompts = generate_suggested_prompts(profile)

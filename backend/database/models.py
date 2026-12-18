@@ -50,6 +50,7 @@ class User(Base):
     financial_months = relationship("FinancialMonth", back_populates="user", cascade="all, delete-orphan", order_by="FinancialMonth.month.desc()")
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan", order_by="Conversation.updated_at.desc()")
     chat_messages = relationship("ChatMessage", back_populates="user", cascade="all, delete-orphan", order_by="ChatMessage.created_at.desc()")
+    category_feedbacks = relationship("CategoryFeedback", back_populates="user", cascade="all, delete-orphan", order_by="CategoryFeedback.created_at.desc()")
 
     def __repr__(self):
         return f"<User(id={self.id}, email={self.email}, name={self.name})>"
@@ -115,3 +116,32 @@ class ChatMessage(Base):
 
     def __repr__(self):
         return f"<ChatMessage(user_id={self.user_id}, role={self.role}, metric={self.metric})>"
+
+
+class CategoryFeedback(Base):
+    __tablename__ = "category_feedback"
+
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id = Column(GUID(), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    merchant_pattern = Column(String(255), nullable=False)
+    category = Column(String(100), nullable=False)
+    subcategory = Column(String(100), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    user = relationship("User", back_populates="category_feedbacks")
+
+    __table_args__ = (
+        Index("ix_user_merchant_pattern_unique", "user_id", "merchant_pattern", unique=True),
+    )
+
+    def __repr__(self):
+        return f"<CategoryFeedback(user_id={self.user_id}, pattern={self.merchant_pattern}, category={self.category})>"
+
+
+class DecisionRun(Base):
+    __tablename__ = "decision_runs"
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id = Column(GUID(), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    payload = Column(Text, nullable=False)

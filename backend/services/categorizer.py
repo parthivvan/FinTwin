@@ -206,14 +206,9 @@ class CategorizationEngine:
         return {}
 
     def _save_adaptive_rules(self):
-        try:
-            data_dir = Path(__file__).parent.parent / "data"
-            data_dir.mkdir(parents=True, exist_ok=True)
-            p = data_dir / "adaptive_rules.json"
-            with open(p, "w", encoding="utf-8") as f:
-                json.dump(self.adaptive_rules, f, indent=2)
-        except Exception as e:
-            logger.warning(f"Could not save adaptive rules: {e}")
+        # Global adaptive rules on disk are immutable.
+        # User category corrections are isolated per-user in the database.
+        pass
 
     def record_user_feedback(
         self, merchant_pattern: str, category: str, subcategory: Optional[str] = None
@@ -238,15 +233,21 @@ class CategorizationEngine:
         return {"status": "success", "pattern": clean_key, "rule": rule}
 
     def categorize_single_deterministic(
-        self, narration: str, txn_type: str, amount: float
+        self,
+        narration: str,
+        txn_type: str,
+        amount: float,
+        user_adaptive_rules: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Fast regex pattern matching against user adaptive rules and 100+ known Indian entities."""
         clean_narration = narration.strip().upper()
 
-        # Check adaptive user memory first
-        for pattern, rule in self.adaptive_rules.items():
-            if pattern in clean_narration:
-                if rule["category"] == CAT_ACTIVE_INCOME and txn_type.lower() == "debit":
+        # Check user adaptive memory first if provided, else in-memory rules
+        rules_to_check = user_adaptive_rules if user_adaptive_rules is not None else self.adaptive_rules
+        for pattern, rule in rules_to_check.items():
+            pattern_upper = pattern.strip().upper()
+            if pattern_upper in clean_narration:
+                if rule.get("category") == CAT_ACTIVE_INCOME and txn_type.lower() == "debit":
                     continue
                 return dict(rule)
 
@@ -414,7 +415,9 @@ class CategorizationEngine:
         return results
 
     async def categorize_transactions(
-        self, transactions: List[Dict[str, Any]]
+        self,
+        transactions: List[Dict[str, Any]],
+        user_adaptive_rules: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """Categorizes an entire stream of extracted bank transactions using Regex -> Groq AI -> Heuristics."""
         unclassified = []
@@ -425,7 +428,9 @@ class CategorizationEngine:
             txn_type = txn.get("type", "debit")
             amount = float(txn.get("amount", 0))
 
-            det_result = self.categorize_single_deterministic(narration, txn_type, amount)
+            det_result = self.categorize_single_deterministic(
+                narration, txn_type, amount, user_adaptive_rules=user_adaptive_rules
+            )
             if det_result:
                 txn_copy = dict(txn)
                 txn_copy.update(det_result)

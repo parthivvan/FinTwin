@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import pandas as pd
 
-from training.agent_training_utils import load_artifact
-
 
 def build_runtime_features(profile: dict) -> pd.DataFrame:
     monthly_income = profile.get("monthly_income", 0)
@@ -18,7 +16,7 @@ def build_runtime_features(profile: dict) -> pd.DataFrame:
                 "loan_balance": profile.get("loan_balance", 0),
                 "credit_score": profile.get("credit_score", 680),
                 "savings": savings,
-                "investments": savings * 0.25,
+                "investments": profile.get("investments", float("nan")),
                 "miscellaneous": profile.get("average_misc", 0),
                 "debt_to_income_ratio": profile.get("debt_service_ratio", 0),
                 "savings_to_income_ratio": profile.get("savings_rate", 0),
@@ -32,6 +30,11 @@ def build_runtime_features(profile: dict) -> pd.DataFrame:
 
 
 def predict_with_artifact(name: str, profile: dict):
+    # Keep the API startup path lightweight.  The training utility imports
+    # scikit-learn (and its native SciPy stack), which is only needed when a
+    # trained artifact is actually requested.
+    from training.agent_training_utils import load_artifact
+
     artifact = load_artifact(name)
     if artifact is None:
         return None, None

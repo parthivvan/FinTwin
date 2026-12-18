@@ -2,10 +2,13 @@ import js from '@eslint/js';
 import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
+import reactPlugin from 'eslint-plugin-react';
 
 export default [
-  { ignores: ['dist', 'node_modules', 'coverage', 'public', '*.config.js'] },
+  { ignores: ['**/*.timestamp-*.mjs', 'dist', 'artifacts/**/assets/**', 'node_modules', 'coverage', 'public', '*.config.js'] },
   js.configs.recommended,
+  reactPlugin.configs.flat.recommended,
+  reactPlugin.configs.flat['jsx-runtime'],
   {
     files: ['**/*.{js,jsx}'],
     languageOptions: {
@@ -15,6 +18,9 @@ export default [
       parserOptions: {
         ecmaFeatures: { jsx: true },
       },
+    },
+    settings: {
+      react: { version: 'detect' },
     },
     plugins: {
       'react-hooks': reactHooks,
@@ -29,6 +35,7 @@ export default [
       // Keep unused code visible without hard-failing.
       'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
       'no-undef': 'off',
+      'react/prop-types': 'off',
     },
   },
 ];

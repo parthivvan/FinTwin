@@ -37,7 +37,8 @@ async function request(path, { method = 'GET', body, timeout = DEFAULT_TIMEOUT, 
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(data.detail || `Request failed with status ${response.status}`);
+      const detail = Array.isArray(data.detail) ? data.detail.map(issue => issue.msg).join('. ') : data.detail;
+      throw new Error(detail || `Request failed with status ${response.status}`);
     }
     return data;
   } finally {
@@ -70,12 +71,11 @@ export async function askChat(question, months, horizon = 12, model = 'xgboost',
 export async function askChatStream(
   question,
   months,
-  { onStart, onToken, onMetadata, onDone, signal } = {},
+  { onStart, onToken, onMetadata, onDone, onError, signal } = {},
   horizon = 12,
   model = 'xgboost',
   scenario = 'baseline',
   conversationId = null,
-  userId = null,
 ) {
   const token = getToken();
   const headers = { 'Content-Type': 'application/json' };
@@ -91,7 +91,6 @@ export async function askChatStream(
       model,
       scenario,
       conversation_id: conversationId || null,
-      user_id: userId ? String(userId) : null,
     }),
     signal,
   });
@@ -121,6 +120,7 @@ export async function askChatStream(
           if (payload.type === 'start' && onStart) onStart(payload);
           else if (payload.type === 'token' && onToken) onToken(payload.token);
           else if (payload.type === 'metadata' && onMetadata) onMetadata(payload);
+          else if (payload.type === 'error' && onError) onError(payload);
           else if (payload.type === 'done' && onDone) onDone(payload);
         } catch {
           // ignore malformed SSE
@@ -175,7 +175,7 @@ export async function clearChatMessagesAPI() {
 export async function fetchSuggestedPromptsAPI(months) {
   return request('/chat/suggested-prompts', {
     method: 'POST',
-    auth: false,
+    auth: true,
     body: months.map(toBackendMonth),
   });
 }
@@ -271,7 +271,7 @@ export async function deleteFinancialMonthAPI(monthStr) {
 export async function saveCategoryFeedbackAPI(merchant, category, subcategory = null) {
   return request('/financial/categorize/feedback', {
     method: 'POST',
-    auth: false,
+    auth: true,
     body: { merchant, category, subcategory },
   });
 }
@@ -298,7 +298,7 @@ export async function ingestStatementAPI(file, password = null) {
       headers,
       body: formData,
     });
-  } catch (netErr) {
+  } catch {
     throw new Error(
       `Backend engine is offline (${API_BASE}). Please start the FastAPI backend server (uvicorn app:app --reload --port 8000 in the backend folder) to parse bank statements.`
     );
@@ -449,5 +449,12 @@ export async function localParseStatement(file, password = null) {
   return isPdf ? getLocalSampleStatement('hdfc') : getLocalSampleStatement('phonepe');
 }
 
-// Local-exports remain available for imports that haven't migrated yet.
-export { SCENARIO_PRESETS, MODEL_OPTIONS, simulateLocalScenario, evaluateLocalAgents, demoMonths } from './lib/twinEngine';
+
+export const previewDecision = (draft) => request('/decisions/preview', {method: 'POST', body: draft, auth: false});
+export const saveDecision = (draft) => request('/decisions', {method: 'POST', body: draft});
+export const listDecisions = () => request('/decisions');
+export const getDecision = (id) => request('/decisions/' + encodeURIComponent(id));
+
+export const commitStatement = (months) => request('/financial/months/batch', {
+  method: 'POST', body: months.map(toBackendMonth),
+});

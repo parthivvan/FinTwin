@@ -1,20 +1,27 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loginUser, registerUser } from '../api';
 import { usePageTitle } from '../lib/hooks';
+import { Eye, EyeOff, ArrowRight } from 'lucide-react';
 
-export default function AuthPage({ user, setUser, setMonths, demoMonths }) {
-  usePageTitle('Sign In — FinTwinAI');
+import CashFlow from '../components/CashFlow';
+import { buildProfile } from '../lib/twinEngine';
+import './Account.css';
+
+export default function AuthPage({ _user, setUser, setMonths, demoMonths }) {
   const navigate = useNavigate();
   const [authMode, setAuthMode] = useState('login');
+  const [visible, setVisible] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
   const isLogin = authMode === 'login';
+  usePageTitle((isLogin ? 'Sign in' : authMode === 'register' ? 'Create account' : 'Forgot password') + ' | FinTwinAI');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setError('');
     setLoading(true);
 
@@ -24,124 +31,72 @@ export default function AuthPage({ user, setUser, setMonths, demoMonths }) {
         localStorage.setItem('fintwinai:token', data.access_token);
         setUser({ name: form.email.split('@')[0], email: form.email });
       } else {
-        const data = await registerUser(form.email, form.name, form.password);
+        const data = await registerUser(form.email, form.name.trim(), form.password);
         localStorage.setItem('fintwinai:token', data.access_token);
-        setUser({ name: form.name, email: form.email });
+        setUser({ name: form.name.trim(), email: form.email });
       }
       navigate('/dashboard');
     } catch (err) {
-      setError(err.message || 'Authentication failed. Please verify credentials or use the instant Demo fast-track.');
+      setError(err.message || 'Authentication failed. Please verify credentials or use the demo.');
     } finally {
       setLoading(false);
     }
   };
 
   const handleFastTrackDemo = () => {
-    setUser({ name: 'Expo Judge / Mentor', email: 'judge@projectexpo.ai' });
+    setUser({ name: 'Demo household', email: 'judge@projectexpo.ai', isDemo: true });
     localStorage.setItem('fintwinai:token', 'demo-token');
     setMonths(demoMonths.map((item) => ({ ...item, id: `${item.month}-${Math.random()}` })));
     navigate('/dashboard');
   };
 
+  const recovery = authMode === 'recovery';
+  const change = (mode) => {
+    setAuthMode(mode);
+    setError('');
+    setVisible(false);
+    setForm((current) => ({ ...current, password: '' }));
+  };
   return (
-    <div className="auth-page-root animate-fade-in">
-      <div className="auth-ambient-decor">
-        <div className="glow-orb orb-coral" />
-        <div className="glow-orb orb-amber" />
-      </div>
-
-      <div className="auth-container">
-        {/* Top return link */}
-        <button
-          type="button"
-          className="auth-back-link"
-          onClick={() => navigate('/')}
-        >
-          ← Return to Landing Page
+    <div className="account-view">
+      <aside className="account-example night">
+        <p>DEMO HOUSEHOLD</p>
+        <h2>Where did your income go?</h2>
+        <CashFlow months={demoMonths} profile={buildProfile(demoMonths)} />
+        <button type="button" disabled={loading} onClick={handleFastTrackDemo}>
+          Explore six months of demo data <ArrowRight size={18} />
         </button>
-
-        <div className="auth-card-wrapper">
-          {/* Left Brand / Pitch column */}
-          <div className="auth-pitch-column">
-            <div className="pitch-brand-emblem">
-              <span className="brand-gem">🧬</span>
-              <span className="pitch-brand-text">FinTwin<span className="brand-accent">AI</span></span>
-            </div>
-
-            <h2 className="pitch-headline">
-              Enter Your Autonomous <br />
-              <span className="gradient-text-warm">Financial Twin Studio</span>
-            </h2>
-
-            <p className="pitch-desc">
-              Experience the power of 4 specialized AI agents auditing your ground-truth data,
-              forecasting your multi-horizon wealth trajectory, and simulating major life decisions.
+      </aside>
+      <section className="account-panel">
+        <h1>{recovery ? 'Forgot password?' : isLogin ? 'Welcome back' : 'Create your account'}</h1>
+        {recovery ? (
+          <>
+            <p>
+              Password reset is unavailable in this version. Check your browser’s saved passwords for this site, or
+              contact the person who manages your FinTwinAI account.
             </p>
-
-            <div className="pitch-features-list">
-              <div className="pitch-feature-row">
-                <span className="feat-check">✓</span>
-                <div>
-                  <strong>4 Domain AI Specialists</strong>
-                  <span>Spending, Wealth, Risk, and Goal agents working in consensus.</span>
-                </div>
-              </div>
-
-              <div className="pitch-feature-row">
-                <span className="feat-check">✓</span>
-                <div>
-                  <strong>Predictive What-If Simulations</strong>
-                  <span>Model inflation, mortgages, career shifts, and milestone horizons.</span>
-                </div>
-              </div>
-
-              <div className="pitch-feature-row">
-                <span className="feat-check">✓</span>
-                <div>
-                  <strong>100% Explainable Mathematics</strong>
-                  <span>Zero black-box hallucinations. Every projection has plain-English math.</span>
-                </div>
-              </div>
+            <button className="ft-primary" autoFocus onClick={() => change('login')}>
+              Back to sign in
+            </button>
+          </>
+        ) : (
+          <>
+            <p>{isLogin ? 'New here? Create an account for your records or try the demo without signing in.' : 'Use your email and choose a password to save your records.'}</p>
+            <div className="account-modes">
+              <button disabled={loading} aria-pressed={isLogin} onClick={() => change('login')}>
+                Sign in
+              </button>
+              <button disabled={loading} aria-pressed={!isLogin} onClick={() => change('register')}>
+                Create Account
+              </button>
             </div>
-
-            <div className="pitch-footer-quote">
-              <span>🏆 Built for Project Expo 2024 • Excellence in AI & Financial Modeling</span>
-            </div>
-          </div>
-
-          {/* Right Form column */}
-          <div className="auth-form-column">
-            <div className="form-column-header">
-              <div className="auth-tabs-toggle">
-                <button
-                  type="button"
-                  className={`tab-toggle-btn ${isLogin ? 'active' : ''}`}
-                  onClick={() => {
-                    setAuthMode('login');
-                    setError('');
-                  }}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  className={`tab-toggle-btn ${!isLogin ? 'active' : ''}`}
-                  onClick={() => {
-                    setAuthMode('register');
-                    setError('');
-                  }}
-                >
-                  Create Account
-                </button>
-              </div>
-            </div>
-
             <form className="auth-form-body" onSubmit={handleSubmit}>
               {!isLogin && (
                 <div className="auth-input-group">
                   <label htmlFor="auth-name">Full Name</label>
                   <input
-                    id="auth-name"
+                    title="Enter your name using at least one non-space character" id="auth-name" pattern=".*\S.*"
+                    readOnly={loading} autoComplete="name"
                     type="text"
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -155,6 +110,7 @@ export default function AuthPage({ user, setUser, setMonths, demoMonths }) {
                 <label htmlFor="auth-email">Email Address</label>
                 <input
                   id="auth-email"
+                  readOnly={loading} autoComplete="email"
                   type="email"
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
@@ -165,42 +121,47 @@ export default function AuthPage({ user, setUser, setMonths, demoMonths }) {
 
               <div className="auth-input-group">
                 <label htmlFor="auth-password">Password</label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  placeholder="••••••••••••"
-                  required
-                />
+                <div className="password-field">
+                  <input
+                    id="auth-password"
+                    type={visible ? 'text' : 'password'}
+                    readOnly={loading} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
+                    value={form.password}
+                    onChange={(e) => setForm({ ...form, password: e.target.value })}
+                    placeholder="••••••••••••"
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label={visible ? 'Hide password' : 'Show password'}
+                    onClick={() => setVisible(!visible)}
+                  >
+                    {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
               </div>
 
-              {error && <div className="auth-error-banner">{error}</div>}
+              {error && (
+                <div role="alert" className="auth-error-banner">
+                  {error}
+                </div>
+              )}
 
-              <button
-                type="submit"
-                className="vibrant-btn-primary full-width"
-                disabled={loading}
-              >
-                <span>{loading ? 'Authenticating...' : isLogin ? 'Sign In to Workspace →' : 'Create Free Account →'}</span>
+              <button type="submit" className="vibrant-btn-primary full-width" disabled={loading}>
+                <span>
+                  {loading ? 'Please wait…' : isLogin ? 'Sign in →' : 'Create account →'}
+                </span>
               </button>
 
-              <div className="auth-divider-line">
-                <span>OR FAST-TRACK EXPO DEMO</span>
-              </div>
-
-              <button
-                type="button"
-                className="vibrant-btn-secondary full-width demo-glow-btn"
-                onClick={handleFastTrackDemo}
-              >
-                <span className="btn-icon">⚡</span>
-                <span>Instant 6-Month Calibration (Expo Judge Demo)</span>
-              </button>
+              {isLogin && (
+                <button disabled={loading} className="forgot" type="button" onClick={() => change('recovery')}>
+                  Forgot password?
+                </button>
+              )}
             </form>
-          </div>
-        </div>
-      </div>
+          </>
+        )}
+      </section>
     </div>
   );
 }

@@ -4,6 +4,7 @@
   "private": true,
   "description": "FinTwinAI - Financial Digital Twin Platform",
   "scripts": {
+    "competition": "node scripts/competition.cjs",
     "dev:frontend": "cd frontend && npm run dev",
     "dev:backend": "cd backend && uvicorn app:app --reload",
     "build:frontend": "cd frontend && npm run build",

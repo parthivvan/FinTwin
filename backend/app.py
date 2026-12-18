@@ -1,11 +1,15 @@
+import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional
 import uuid as _uuid
 
+from config import settings
 from database import init_db, close_db, get_db_session, save_chat_message, create_conversation, get_conversation, update_conversation_title
+from database.models import User
 from sqlalchemy.ext.asyncio import AsyncSession
+from auth.jwt import get_current_user
 from auth.routes import router as auth_router
 from api.financial import router as financial_router
 from api.chat import router as chat_router
@@ -14,13 +18,15 @@ from core.digital_twin_engine import FinancialDigitalTwinEngine
 from core.explainability_engine import ExplainabilityEngine
 from core.forecasting_engine import ForecastingScenarioEngine
 from core.currency import ensure_inr
-from schemas import ChatRequest, FinancialMonth, PersonalizedTrainingRequest, ScenarioRequest, TwinProfileRequest
+from schemas import ChatRequest, FinancialMonth, ScenarioRequest, TwinProfileRequest
 from services.model_service import PersonalizedFinanceModelService
 from training.dataset_registry import dataset_summary
-from training.personalize_from_profile import export_personalization_data
 from core.grounded_chat_handler import build_grounded_response
 from starlette.responses import StreamingResponse
 from pydantic import BaseModel
+
+logger = logging.getLogger("FinTwin.App")
+
 
 class ChatStreamRequest(BaseModel):
     question: str
@@ -29,7 +35,6 @@ class ChatStreamRequest(BaseModel):
     scenario: str = "baseline"
     horizon: int = 12
     conversation_id: Optional[str] = None
-    user_id: Optional[str] = None
 
 
 @asynccontextmanager
@@ -43,12 +48,15 @@ app = FastAPI(title="FinTwinAI Backend", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"],
+    allow_origins=settings.allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+from api.decisions import router as decision_router
+
+app.include_router(decision_router)
 app.include_router(auth_router)
 app.include_router(financial_router)
 app.include_router(chat_router)
@@ -70,7 +78,10 @@ def datasets_overview():
 
 
 @app.post("/twin/profile")
-def create_financial_twin(request: TwinProfileRequest):
+def create_financial_twin(
+    request: TwinProfileRequest,
+    current_user: User = Depends(get_current_user),
+):
     result = collaborative_system.run(
         months=request.months,
         user_question=request.question,
@@ -94,7 +105,10 @@ def create_financial_twin(request: TwinProfileRequest):
 
 
 @app.post("/agents/collaborate")
-def run_agents_collaboration(request: TwinProfileRequest):
+def run_agents_collaboration(
+    request: TwinProfileRequest,
+    current_user: User = Depends(get_current_user),
+):
     result = collaborative_system.run(
         months=request.months,
         user_question=request.question,
@@ -118,7 +132,10 @@ def run_agents_collaboration(request: TwinProfileRequest):
 
 
 @app.post("/forecast/scenario")
-def simulate_scenario(request: ScenarioRequest):
+def simulate_scenario(
+    request: ScenarioRequest,
+    current_user: User = Depends(get_current_user),
+):
     profile = twin_engine.build_profile(request.months)
     forecast = forecasting_engine.simulate(
         profile=profile,
@@ -137,7 +154,10 @@ def simulate_scenario(request: ScenarioRequest):
 
 
 @app.post("/chat")
-def chat_with_twin(request: ChatRequest):
+def chat_with_twin(
+    request: ChatRequest,
+    current_user: User = Depends(get_current_user),
+):
     result = collaborative_system.run(
         months=request.months,
         user_question=request.question,
@@ -197,6 +217,7 @@ def chat_with_twin(request: ChatRequest):
 @app.post("/chat/stream")
 async def chat_stream_with_twin(
     request: ChatStreamRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
     import asyncio
@@ -213,19 +234,20 @@ async def chat_stream_with_twin(
         else:
             months_parsed.append(m)
 
-    result = collaborative_system.run(
+    from starlette.concurrency import run_in_threadpool
+    result = await run_in_threadpool(collaborative_system.run,
         months=months_parsed,
         user_question=request.question,
         max_rounds=4,
     )
 
-    fallback_answer = twin_engine.answer_question(
+    fallback_answer = await run_in_threadpool(twin_engine.answer_question,
         question=request.question,
         profile=result["profile"],
         forecast=result["forecast"],
         explanation=result["explanation"],
     )
-    model_answer = model_service.answer(
+    model_answer = await run_in_threadpool(model_service.answer,
         question=request.question,
         profile=result["profile"],
         forecast=result["forecast"],
@@ -249,25 +271,35 @@ async def chat_stream_with_twin(
 
     full_answer = ensure_inr(grounded["answer"])
 
-    # Resolve or auto-create conversation for DB persistence
+    # Resolve or auto-create conversation for DB persistence with ownership validation
     conv_id = None
-    user_uid = None
-    if request.user_id:
+    if request.conversation_id:
         try:
-            user_uid = _uuid.UUID(request.user_id)
-            if request.conversation_id:
-                try:
-                    conv_id = _uuid.UUID(request.conversation_id)
-                except (ValueError, TypeError):
-                    pass
-            if conv_id is None:
-                first_words = " ".join(request.question.split()[:6])
-                new_conv = await create_conversation(db, user_uid, title=first_words or "New Chat")
-                conv_id = new_conv.id
-            await save_chat_message(db, user_uid, "user", request.question, conversation_id=conv_id)
-            await db.commit()
-        except Exception:
-            pass  # Never block streaming due to DB errors
+            c_uuid = _uuid.UUID(str(request.conversation_id))
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Invalid conversation ID")
+        conv = await get_conversation(db, c_uuid, current_user.id)
+        if not conv:
+            raise HTTPException(status_code=404, detail="Conversation not found or not owned by user")
+        conv_id = conv.id
+    else:
+        first_words = " ".join(request.question.split()[:6])
+        new_conv = await create_conversation(db, current_user.id, title=first_words or "New Chat")
+        conv_id = new_conv.id
+
+    try:
+        await save_chat_message(db, current_user.id, "user", request.question, conversation_id=conv_id)
+        await db.commit()
+    except Exception as err:
+        logger.error(
+            "Failed to persist user chat message to database",
+            extra={"user_id": str(current_user.id), "conversation_id": str(conv_id), "error": str(err)},
+            exc_info=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to persist chat message to history",
+        )
 
     async def event_generator():
         start_evt = _json.dumps({
@@ -282,7 +314,7 @@ async def chat_stream_with_twin(
         for i, word in enumerate(words):
             token = word + (" " if i < len(words) - 1 else "")
             yield f"data: {_json.dumps({'type': 'token', 'token': token})}\n\n"
-            await asyncio.sleep(0.015)
+            await asyncio.sleep(0)
 
         meta_payload = {
             "type": "metadata",
@@ -299,33 +331,37 @@ async def chat_stream_with_twin(
             "collaboration_rounds": result["collaboration_rounds"],
         }
         yield f"data: {_json.dumps(meta_payload)}\n\n"
-        yield 'data: {"type": "done"}\n\n'
 
         # Persist assistant message after stream completes using a fresh session
-        if user_uid and conv_id:
-            try:
-                from database import get_db_session
-                db_gen = app.dependency_overrides.get(get_db_session, get_db_session)()
-                async for session in db_gen:
-                    metric = (grounded.get("viz_payload") or {}).get("metric")
-                    await save_chat_message(session, user_uid, "assistant", full_answer, metric=metric, conversation_id=conv_id)
-                    first_words = " ".join(request.question.split()[:6])
-                    await update_conversation_title(session, conv_id, user_uid, first_words)
-                    await session.commit()
-            except Exception:
-                pass
+        try:
+            from database import get_db_session
+            db_gen = app.dependency_overrides.get(get_db_session, get_db_session)()
+            async for session in db_gen:
+                metric = (grounded.get("viz_payload") or {}).get("metric")
+                await save_chat_message(
+                    session,
+                    current_user.id,
+                    "assistant",
+                    full_answer,
+                    metric=metric,
+                    conversation_id=conv_id,
+                )
+                first_words = " ".join(request.question.split()[:6])
+                await update_conversation_title(session, conv_id, current_user.id, first_words)
+                await session.commit()
+        except Exception as err:
+            logger.error(
+                "Failed to persist assistant chat message to database",
+                extra={"user_id": str(current_user.id), "conversation_id": str(conv_id), "error": str(err)},
+                exc_info=True,
+            )
+            err_payload = _json.dumps({
+                "type": "error",
+                "error": "Failed to persist chat message to history",
+                "can_retry": True,
+            })
+            yield f"data: {err_payload}\n\n"
+            return
+        yield 'data: {"type": "done"}\n\n'
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
-
-
-@app.post("/training/personalization-export")
-def personalization_export(request: PersonalizedTrainingRequest):
-    path = export_personalization_data(
-        months=request.months,
-        output_path=f"{request.output_dir}/personalization.jsonl",
-    )
-    return {
-        "status": "ok",
-        "output_path": path,
-        "message": "Personalization samples exported. Run the training script to fine-tune the model.",
-    }

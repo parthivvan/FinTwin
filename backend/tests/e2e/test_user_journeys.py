@@ -68,7 +68,7 @@ async def test_journey_1_onboarding_and_statement_ingestion(async_client: AsyncC
         ],
         "question": "What is my financial health?",
         "max_rounds": 2,
-    })
+    }, headers=auth_headers)
     assert twin_resp.status_code == 200
     twin_data = twin_resp.json()
     assert "profile" in twin_data
@@ -78,6 +78,15 @@ async def test_journey_1_onboarding_and_statement_ingestion(async_client: AsyncC
 
 async def test_journey_2_scenario_simulation_and_agent_consensus(async_client: AsyncClient):
     """E2E Journey 2: Run What-If Scenario Forecast -> Compare with Baseline -> Run Multi-Agent Consensus"""
+    # Register user for authentication
+    email = "journey2_user@example.com"
+    pwd = "JourneyPassword123!"
+    reg_resp = await async_client.post("/auth/register", json={
+        "email": email, "name": "Journey Two", "password": pwd
+    })
+    token = reg_resp.json()["access_token"]
+    auth_headers = {"Authorization": f"Bearer {token}"}
+
     months_data = [
         {
             "month": "2024-01",
@@ -107,7 +116,7 @@ async def test_journey_2_scenario_simulation_and_agent_consensus(async_client: A
         "model": "xgboost",
         "scenario": "baseline",
         "horizon": 12,
-    })
+    }, headers=auth_headers)
     assert base_resp.status_code == 200
     base_forecast = base_resp.json()["forecast"]
 
@@ -117,7 +126,7 @@ async def test_journey_2_scenario_simulation_and_agent_consensus(async_client: A
         "model": "xgboost",
         "scenario": "inflation",
         "horizon": 12,
-    })
+    }, headers=auth_headers)
     assert inf_resp.status_code == 200
     inf_forecast = inf_resp.json()["forecast"]
 
@@ -129,7 +138,7 @@ async def test_journey_2_scenario_simulation_and_agent_consensus(async_client: A
         "months": months_data,
         "question": "Can I sustain an emergency expense of ₹2,00,000?",
         "max_rounds": 3,
-    })
+    }, headers=auth_headers)
     assert collab_resp.status_code == 200
     collab_data = collab_resp.json()
     assert "spending" in collab_data["agents"]

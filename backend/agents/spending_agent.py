@@ -37,7 +37,7 @@ Financial Data:
 - Credit score: {profile.get('credit_score', 0):.0f}
 - Loan balance: ₹{profile.get('loan_balance', 0):,.2f}
 - Spending trend: {profile.get('spending_trend', 0):.2%}
-- Emergency buffer (months): {profile.get('emergency_buffer_months', 0):.1f}
+- Emergency buffer (months): {profile.get('emergency_buffer_months') if profile.get('emergency_buffer_months') is not None else 'unknown'}
 - Months tracked: {profile.get('months_tracked', 0)}
 
 {model_context}

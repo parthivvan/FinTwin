@@ -7,7 +7,7 @@ import hashlib
 import secrets
 import json
 
-from database.models import User, FinancialMonth, ChatMessage, Conversation
+from database.models import User, FinancialMonth, ChatMessage, Conversation, CategoryFeedback
 
 
 def hash_password(password: str) -> str:
@@ -61,41 +61,27 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> Opti
 
 
 async def add_financial_month(db: AsyncSession, user_id: uuid.UUID, month_data: dict) -> FinancialMonth:
-    existing = await db.execute(
-        select(FinancialMonth).where(
-            FinancialMonth.user_id == user_id,
-            FinancialMonth.month == month_data["month"]
-        )
-    )
-    existing_month = existing.scalar_one_or_none()
-
-    raw_txns = month_data.get("transactions")
-    txns_str = json.dumps(raw_txns) if isinstance(raw_txns, (list, dict)) else (str(raw_txns) if raw_txns is not None else "[]")
-
-    if existing_month:
-        existing_month.active_income = month_data["active_income"]
-        existing_month.passive_income = month_data["passive_income"]
-        existing_month.credit_score = month_data["credit_score"]
-        existing_month.loans_outstanding = month_data["loans_outstanding"]
-        existing_month.emi_monthly = month_data["emi_monthly"]
-        existing_month.miscellaneous_charges = month_data["miscellaneous_charges"]
-        existing_month.money_spent = month_data["money_spent"]
-        if "transactions" in month_data:
-            existing_month.transactions = txns_str
-        await db.flush()
-        await db.refresh(existing_month)
-        return existing_month
+    dialect = db.get_bind().dialect.name
+    if dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+    elif dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
     else:
-        month_dict = dict(month_data)
-        month_dict["transactions"] = txns_str
-        month = FinancialMonth(
-            user_id=user_id,
-            **month_dict
-        )
-        db.add(month)
-        await db.flush()
-        await db.refresh(month)
-        return month
+        raise ValueError(f"Unsupported financial ledger database: {dialect}")
+    values = dict(month_data)
+    if values.get("transactions") is not None:
+        values["transactions"] = json.dumps(values["transactions"])
+    else:
+        values.pop("transactions", None)
+    statement = insert(FinancialMonth).values(user_id=user_id, **values)
+    updates = {key: getattr(statement.excluded, key) for key in values if key != "month"}
+    from datetime import datetime
+    updates["updated_at"] = datetime.utcnow()
+    statement = statement.on_conflict_do_update(index_elements=["user_id", "month"], set_=updates)
+    await db.execute(statement)
+    return await db.scalar(select(FinancialMonth).where(
+        FinancialMonth.user_id == user_id, FinancialMonth.month == values["month"]
+    ).execution_options(populate_existing=True))
 
 
 async def get_financial_months(db: AsyncSession, user_id: uuid.UUID) -> List[FinancialMonth]:
@@ -237,3 +223,51 @@ async def clear_chat_history(db: AsyncSession, user_id: uuid.UUID) -> int:
         delete(ChatMessage).where(ChatMessage.user_id == user_id)
     )
     return result.rowcount
+
+
+async def save_category_feedback(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    merchant_pattern: str,
+    category: str,
+    subcategory: Optional[str] = None
+) -> CategoryFeedback:
+    from datetime import datetime
+    merchant_pattern_norm = merchant_pattern.strip().lower()
+    result = await db.execute(
+        select(CategoryFeedback).where(
+            CategoryFeedback.user_id == user_id,
+            CategoryFeedback.merchant_pattern == merchant_pattern_norm
+        )
+    )
+    existing = result.scalar_one_or_none()
+    if existing:
+        existing.category = category
+        existing.subcategory = subcategory
+        existing.updated_at = datetime.utcnow()
+        await db.flush()
+        await db.refresh(existing)
+        return existing
+    else:
+        feedback = CategoryFeedback(
+            user_id=user_id,
+            merchant_pattern=merchant_pattern_norm,
+            category=category,
+            subcategory=subcategory
+        )
+        db.add(feedback)
+        await db.flush()
+        await db.refresh(feedback)
+        return feedback
+
+
+async def get_user_category_feedbacks(
+    db: AsyncSession,
+    user_id: uuid.UUID
+) -> List[CategoryFeedback]:
+    result = await db.execute(
+        select(CategoryFeedback)
+        .where(CategoryFeedback.user_id == user_id)
+        .order_by(CategoryFeedback.created_at.desc())
+    )
+    return list(result.scalars().all())

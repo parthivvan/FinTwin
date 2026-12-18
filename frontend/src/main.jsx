@@ -4,6 +4,10 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { FinTwinProvider } from './store/FinTwinContext';
 import './styles.css';
+import './bank.css';
+import './system.css';
+import './workspace.css';
+import './styles/horizon.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

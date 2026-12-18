@@ -32,7 +32,7 @@ export function useLocalStorage(key, initialValue) {
     try {
       localStorage.setItem(key, JSON.stringify(value));
     } catch {
-      // storage unavailable — ignore.
+      // storage unavailable - ignore.
     }
   }, [key, value]);
 

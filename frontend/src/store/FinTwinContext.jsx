@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   askChatStream,
@@ -8,7 +8,6 @@ import {
   renameConversationAPI,
   deleteConversationAPI,
   fetchConversationMessagesAPI,
-  saveChatMessageAPI,
   clearChatMessagesAPI,
   fetchSuggestedPromptsAPI,
   fetchFinancialMonthsAPI,
@@ -19,7 +18,7 @@ import { buildProfile, buildForecast, buildInsight, demoMonths, evaluateLocalAge
 const FinTwinContext = createContext(null);
 
 const defaultInsight = {
-  answer: 'Your financial twin profile is calibrated. Ask questions about discretionary expenses, EMI drag, inflation resilience, or life milestones.',
+  answer: 'Ask about spending, loan payments or savings.',
   metric: 'expense',
   title: 'Twin Outlook Baseline',
 };
@@ -31,81 +30,116 @@ function getLocalSuggestedPrompts(profile) {
 
   if (surplus < 0) {
     prompts.push({
-      text: `Why is my monthly surplus negative (${currency(surplus)}) and how do I fix it?`,
+      text: `I spent ${currency(Math.abs(surplus))} more than I received. What might I spend next month?`,
       category: 'risk',
     });
   } else {
     prompts.push({
-      text: `How should I allocate my monthly surplus of ${currency(surplus)} into SIPs?`,
+      text: `I had ${currency(surplus)} left. What might I earn next month?`,
       category: 'growth',
     });
   }
 
   if (dti > 35) {
     prompts.push({
-      text: `My DTI is high at ${dti.toFixed(1)}%. Should I prepay my outstanding loans?`,
+      text: `How much of my pay goes toward debt?`,
       category: 'debt',
     });
   } else {
     prompts.push({
-      text: 'Should I take on an ₹8L car loan right now?',
+      text: 'Can I afford a car loan?',
       category: 'debt',
     });
   }
 
   prompts.push({
-    text: 'What happens to my savings if inflation jumps to 8%?',
+    text: 'How could my spending change over time?',
     category: 'risk',
   });
 
   prompts.push({
-    text: 'Can I afford a ₹75L house in 24 months?',
+    text: 'Where can I plan for a house?',
     category: 'milestone',
   });
 
   return prompts.slice(0, 4);
 }
 
-function isSeededDemoLedger(records) {
-  if (!Array.isArray(records) || records.length !== demoMonths.length) return false;
-  return demoMonths.every((demoMonth) => {
-    const record = records.find((item) => item.month === demoMonth.month);
-    return record && Object.keys(demoMonth).every((key) => record[key] === demoMonth[key]);
-  });
+function clearAccountCache() {
+  sessionStorage.removeItem('fintwinai:demo-decision');
+  sessionStorage.removeItem('fintwinai:active-decision');
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith('fintwinai:') && ![STORAGE_KEYS.theme, STORAGE_KEYS.token].includes(key)) {
+      localStorage.removeItem(key);
+    }
+  }
 }
 
 export function FinTwinProvider({ children }) {
-  const navigate = useNavigate();
-
-  const [user, setUser] = useState(() => loadStoredValue(STORAGE_KEYS.user, null));
-  const [months, setMonths] = useState(() => {
-    const saved = loadStoredValue(STORAGE_KEYS.months, null);
-    return saved && saved.length > 0 && !isSeededDemoLedger(saved) ? saved : [];
+  const [user, selectUser] = useState(() => {
+    const stored = loadStoredValue(STORAGE_KEYS.user, null);
+    const owner = localStorage.getItem('fintwinai:owner');
+    if (!stored && !owner && !localStorage.getItem(STORAGE_KEYS.token)) return null;
+    if (!stored || !localStorage.getItem(STORAGE_KEYS.token) || owner !== stored.email) {
+      clearAccountCache();
+      localStorage.removeItem(STORAGE_KEYS.token);
+      return null;
+    }
+    return stored;
   });
+  useEffect(() => {
+    const observeSession = event => {
+      if ([STORAGE_KEYS.token, 'fintwinai:owner'].includes(event.key) &&
+          (localStorage.getItem('fintwinai:owner') !== user?.email || !localStorage.getItem(STORAGE_KEYS.token))) {
+        sessionStorage.removeItem('fintwinai:active-decision');
+        window.location.reload();
+      }
+    };
+    window.addEventListener('storage',observeSession);
+    return () => window.removeEventListener('storage',observeSession);
+  },[user]);
+  const setUser = (next) => {
+    clearAccountCache();
+    if (next) {
+      localStorage.setItem('fintwinai:owner', next.email);
+      storeValue(STORAGE_KEYS.user, next);
+    } else {
+      localStorage.removeItem(STORAGE_KEYS.token);
+    }
+    selectUser(next);
+  };
+  return <AccountSession key={user?.email || 'guest'} user={user} setUser={setUser}>{children}</AccountSession>;
+}
+
+function AccountSession({ children, user, setUser }) {
+  const navigate = useNavigate();
+  const prefix = 'fintwinai:' + (user?.email || 'guest') + ':';
+  const loadPersonal = (key,fallback) => user ? loadStoredValue(prefix+key,fallback) : fallback;
+  const [months, setMonths] = useState(() => loadPersonal(STORAGE_KEYS.months, user?.isDemo ? demoMonths : []));
   const [chat, setChat] = useState(() => {
-    const raw = loadStoredValue(STORAGE_KEYS.chat, []);
+    const raw = loadPersonal(STORAGE_KEYS.chat, []);
     return Array.isArray(raw) ? raw.map((m) => ({ ...m, text: ensureRupees(m.text) })) : [];
   });
   const [conversations, setConversations] = useState(() => {
-    return loadStoredValue('fintwinai:conversations', [
+    return loadPersonal('fintwinai:conversations', [
       { id: 'default', title: 'Main Advisory Thread', updatedAt: new Date().toISOString(), messageCount: 0 }
     ]);
   });
   const [currentConversationId, setCurrentConversationId] = useState(() => {
-    return loadStoredValue('fintwinai:current_conv_id', 'default');
+    return loadPersonal('fintwinai:current_conv_id', 'default');
   });
   const [chatByConv, setChatByConv] = useState(() => {
-    return loadStoredValue('fintwinai:chat_by_conv', {});
+    return loadPersonal('fintwinai:chat_by_conv', {});
   });
 
-  const [theme, setTheme] = useState(() => loadStoredValue(STORAGE_KEYS.theme, 'light'));
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
   const [question, setQuestion] = useState('');
   const [graphMetric, setGraphMetric] = useState('expense');
   const [graphSpan, setGraphSpan] = useState(12);
   const [graphType, setGraphType] = useState('bar');
   const [activeViz, setActiveViz] = useState(null);
   const [latestInsight, setLatestInsight] = useState(defaultInsight);
-  const [modelAnswer, setModelAnswer] = useState(null);
+  const [modelAnswer, _setModelAnswer] = useState(null);
   const [backendOnline, setBackendOnline] = useState(null);
   const [loading, setLoading] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -113,13 +147,17 @@ export function FinTwinProvider({ children }) {
   const [remotePrompts, setRemotePrompts] = useState(null);
 
   const abortControllerRef = useRef(null);
+  const initialThread = useRef(currentConversationId);
+  const historyRevision = useRef(0);
 
-  useEffect(() => storeValue(STORAGE_KEYS.user, user), [user]);
-  useEffect(() => storeValue(STORAGE_KEYS.months, months), [months]);
-  useEffect(() => storeValue(STORAGE_KEYS.chat, chat), [chat]);
-  useEffect(() => storeValue('fintwinai:conversations', conversations), [conversations]);
-  useEffect(() => storeValue('fintwinai:current_conv_id', currentConversationId), [currentConversationId]);
-  useEffect(() => storeValue('fintwinai:chat_by_conv', chatByConv), [chatByConv]);
+  useEffect(() => {
+    if (!user || localStorage.getItem('fintwinai:owner') !== user.email) return;
+    storeValue(prefix+STORAGE_KEYS.months,months);
+    storeValue(prefix+STORAGE_KEYS.chat,chat);
+    storeValue(prefix+'fintwinai:conversations',conversations);
+    storeValue(prefix+'fintwinai:current_conv_id',currentConversationId);
+    storeValue(prefix+'fintwinai:chat_by_conv',chatByConv);
+  },[user,prefix,months,chat,conversations,currentConversationId,chatByConv]);
 
   useEffect(() => {
     storeValue(STORAGE_KEYS.theme, theme);
@@ -127,22 +165,25 @@ export function FinTwinProvider({ children }) {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
 
-  // Sync conversations and active thread from backend when logged in
+  // Restore once per account. Creating a thread during a send must not
+  // refetch a partial history and overwrite the streamed reply.
   useEffect(() => {
-    if (!user) return;
+    if (!user || user.isDemo) return;
     let isMounted = true;
+    const revision = historyRevision.current;
+    const canRestore = () => isMounted && revision === historyRevision.current;
     async function syncConvs() {
       try {
         const remoteConvs = await fetchConversationsAPI();
-        if (isMounted && Array.isArray(remoteConvs) && remoteConvs.length > 0) {
+        if (canRestore() && Array.isArray(remoteConvs) && remoteConvs.length > 0) {
           setConversations(remoteConvs);
-          const activeId = remoteConvs.some((c) => c.id === currentConversationId)
-            ? currentConversationId
+          const activeId = remoteConvs.some((c) => c.id === initialThread.current)
+            ? initialThread.current
             : remoteConvs[0].id;
           setCurrentConversationId(activeId);
           try {
             const msgs = await fetchConversationMessagesAPI(activeId);
-            if (isMounted && Array.isArray(msgs) && msgs.length > 0) {
+            if (canRestore() && Array.isArray(msgs) && msgs.length > 0) {
               const formatted = msgs.map((m) => ({
                 id: m.id,
                 role: m.role,
@@ -183,7 +224,7 @@ export function FinTwinProvider({ children }) {
 
   // Fetch suggested prompts from backend
   useEffect(() => {
-    if (!backendOnline || !months.length) return;
+    if (!backendOnline || !months.length || user?.isDemo) return;
     let isMounted = true;
     async function loadPrompts() {
       try {
@@ -197,10 +238,10 @@ export function FinTwinProvider({ children }) {
     }
     loadPrompts();
     return () => { isMounted = false; };
-  }, [backendOnline, months]);
+  }, [backendOnline, months, user?.isDemo]);
 
   useEffect(() => {
-    if (!user || !backendOnline) return;
+    if (!user || !backendOnline || user.isDemo) return;
     let isMounted = true;
 
     async function loadFinancialMonths() {
@@ -258,11 +299,9 @@ export function FinTwinProvider({ children }) {
       { id: 'expense', label: 'Projected Expenses', value: currency(last.expense), sub: `Starts near ${currency(first.expense)}`, icon: '💸' },
       { id: 'income', label: 'Projected Inflows', value: currency(last.income), sub: `Starts near ${currency(first.income)}`, icon: '💰' },
       { id: 'savings', label: 'Projected Savings', value: currency(last.savings), sub: `Starts near ${currency(first.savings)}`, icon: '🐘' },
-      { id: 'netWorth', label: 'Projected Net Worth', value: currency(last.netWorth), sub: `Starts near ${currency(first.netWorth)}`, icon: '💎' },
+      { id: 'netWorth', label: 'Cumulative cash flow', value: currency(last.netWorth), sub: `Starts near ${currency(first.netWorth)}`, icon: '💎' },
     ];
   }, [forecast]);
-
-  // Phase 1: Semantic chart series — Living Expenses in brand indigo (#6366F1), Red ONLY for negative/deficit
   const pieData = useMemo(() => {
     const latest = latestByMonth(months);
     if (!latest) return [];
@@ -273,13 +312,13 @@ export function FinTwinProvider({ children }) {
     const savings = income - moneySpent - emi - misc;
 
     return [
-      { name: 'Living Expenses', value: moneySpent, color: '#6366F1' },
-      { name: 'EMI Obligations', value: emi, color: '#8B5CF6' },
-      { name: 'Misc Fees', value: misc, color: '#F59E0B' },
+      { name: 'Living Expenses', value: moneySpent, color: 'var(--accent)' },
+      { name: 'EMI Obligations', value: emi, color: 'var(--accent)' },
+      { name: 'Misc Fees', value: misc, color: 'var(--warn)' },
       {
         name: savings >= 0 ? 'Investable Savings' : 'Monthly Deficit',
         value: Math.abs(savings),
-        color: savings >= 0 ? '#10B981' : '#EF4444',
+        color: savings >= 0 ? 'var(--success)' : 'var(--danger)',
       },
     ];
   }, [months]);
@@ -305,6 +344,7 @@ export function FinTwinProvider({ children }) {
 
   // Conversation operations with backend API synchronization and per-thread persistence
   const createNewConversation = async (title = 'New Conversation') => {
+    historyRevision.current++;
     let newId = `conv-${Date.now()}`;
     if (user && backendOnline) {
       try {
@@ -343,6 +383,7 @@ export function FinTwinProvider({ children }) {
   };
 
   const deleteConversation = async (id) => {
+    historyRevision.current++;
     if (user && backendOnline && !id.startsWith('conv-') && id !== 'default') {
       try {
         await deleteConversationAPI(id);
@@ -377,13 +418,14 @@ export function FinTwinProvider({ children }) {
   };
 
   const switchConversation = async (id) => {
+    const revision = ++historyRevision.current;
     setCurrentConversationId(id);
     const cached = chatByConv[id] || [];
     setChat(cached);
     if (user && backendOnline && !id.startsWith('conv-') && id !== 'default') {
       try {
         const msgs = await fetchConversationMessagesAPI(id);
-        if (Array.isArray(msgs)) {
+        if (revision === historyRevision.current && Array.isArray(msgs)) {
           const formatted = msgs.map((m) => ({
             id: m.id,
             role: m.role,
@@ -403,10 +445,12 @@ export function FinTwinProvider({ children }) {
 
   const clearChat = () => {
     if (window.confirm('Are you sure you want to clear this conversation thread?')) {
+      historyRevision.current++;
       setChat([]);
       setChatByConv((prev) => ({ ...prev, [currentConversationId]: [] }));
       clearActiveViz();
-      if (user && backendOnline && !currentConversationId.startsWith('conv-') && currentConversationId !== 'default') {
+      const isDemo = Boolean(user?.isDemo || localStorage.getItem(STORAGE_KEYS.token) === 'demo-token');
+      if (user && !isDemo && backendOnline && !currentConversationId.startsWith('conv-') && currentConversationId !== 'default') {
         clearChatMessagesAPI().catch(() => {});
       }
     }
@@ -416,15 +460,22 @@ export function FinTwinProvider({ children }) {
     if (event && event.preventDefault) event.preventDefault();
     const text = (retryText || question).trim();
     if (!text) return;
+    if (/\b(car|vehicle)\b/i.test(text) && /buy|afford|cost|price|loan|spend/i.test(text)) {
+      navigate('/decision?' + new URLSearchParams({ question: text }));
+      return;
+    }
 
+    historyRevision.current++;
     setChatError(null);
     const forecastData = buildForecast(profile, months, graphSpan);
     const localInsight = buildInsight(text, profile, forecastData);
     setLatestInsight(localInsight);
 
+    const isDemo = Boolean(user?.isDemo || localStorage.getItem(STORAGE_KEYS.token) === 'demo-token');
+
     // Resolve real backend conversation if user is online and logged in
     let effectiveConvId = currentConversationId;
-    if (user && backendOnline && (effectiveConvId === 'default' || effectiveConvId.startsWith('conv-'))) {
+    if (user && !isDemo && backendOnline && (effectiveConvId === 'default' || effectiveConvId.startsWith('conv-'))) {
       try {
         const initialTitle = text.length > 38 ? `${text.slice(0, 38)}...` : text;
         const res = await createConversationAPI(initialTitle);
@@ -457,15 +508,6 @@ export function FinTwinProvider({ children }) {
     setLoading(true);
     setIsStreaming(true);
 
-    // Persist user message to backend database if online
-    if (user && backendOnline && !effectiveConvId.startsWith('conv-') && effectiveConvId !== 'default') {
-      saveChatMessageAPI({
-        role: 'user',
-        content: text,
-        conversation_id: effectiveConvId,
-      }).catch((err) => console.warn('Could not persist user message:', err));
-    }
-
     // Auto-update conversation title if it's currently default/new
     const autoTitle = text.length > 38 ? `${text.slice(0, 38)}...` : text;
     setConversations((prev) =>
@@ -476,7 +518,7 @@ export function FinTwinProvider({ children }) {
         return c;
       })
     );
-    if (user && backendOnline && !effectiveConvId.startsWith('conv-') && effectiveConvId !== 'default') {
+    if (user && !isDemo && backendOnline && !effectiveConvId.startsWith('conv-') && effectiveConvId !== 'default') {
       renameConversationAPI(effectiveConvId, autoTitle).catch(() => {});
     }
 
@@ -485,6 +527,7 @@ export function FinTwinProvider({ children }) {
     const localAgentsList = evaluateLocalAgents(profile, months);
     const localAgentsMap = {};
     localAgentsList.forEach((a) => {
+      if (!months.length || (!profile.income && a.id !== 'goal') || (a.id === 'risk' && !profile.creditScore)) return;
       localAgentsMap[a.id] = {
         agent: a.name,
         score: a.score,
@@ -492,81 +535,92 @@ export function FinTwinProvider({ children }) {
         headline: a.headline,
         signal: a.recommendation,
         metric: (a.score / 100).toFixed(2),
+        localSummary: true,
       };
     });
 
     let currentStreamedText = '';
     let structuredMeta = null;
 
-    // Create abort controller for stop button
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    try {
-      await askChatStream(
-        text,
-        months,
-        {
-          onStart: () => {
-            setChat((prev) => {
-              const updated = [
-                ...prev,
-                {
-                  id: assistantId,
-                  role: 'assistant',
-                  text: '',
-                  metric: localInsight.metric,
-                  title: 'Supervisor Consensus',
-                  date: 'Today',
-                  source: 'multi-agent-stream',
-                  agents: localAgentsMap,
-                  conversationId: effectiveConvId,
-                  isStreaming: true,
-                },
-              ];
-              setChatByConv((p) => ({ ...p, [effectiveConvId]: updated }));
-              return updated;
-            });
-          },
-          onToken: (token) => {
-            currentStreamedText += token;
-            setChat((prev) => {
-              const updated = prev.map((m) =>
-                m.id === assistantId ? { ...m, text: ensureRupees(currentStreamedText) } : m
-              );
-              setChatByConv((p) => ({ ...p, [effectiveConvId]: updated }));
-              return updated;
-            });
-          },
-          onMetadata: (meta) => {
-            structuredMeta = meta;
-          },
-          onDone: () => {
-            // Stream complete
-          },
-          signal: controller.signal,
-        },
-        graphSpan,
-        'xgboost',
-        'baseline',
-        effectiveConvId || null,
-        user?.id ? String(user.id) : null,
-      );
-
-      setBackendOnline(true);
-    } catch (err) {
-      if (err.name === 'AbortError') {
-        // User clicked stop
-      } else {
-        // Fallback to local deterministic execution
-        setBackendOnline(false);
-        const fallbackText = localInsight.answer;
-        currentStreamedText = fallbackText;
-      }
-    } finally {
+    if (isDemo || !backendOnline) {
+      // Local deterministic execution without unauthorized backend calls
+      currentStreamedText = localInsight.answer;
       setIsStreaming(false);
       setLoading(false);
-      abortControllerRef.current = null;
+    } else {
+      // Create abort controller for stop button
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        await askChatStream(
+          text,
+          months,
+          {
+            onStart: () => {
+              setChat((prev) => {
+                const updated = [
+                  ...prev,
+                  {
+                    id: assistantId,
+                    role: 'assistant',
+                    text: '',
+                    metric: localInsight.metric,
+                    title: 'Supervisor Consensus',
+                    date: 'Today',
+                    source: 'multi-agent-stream',
+                    agents: localAgentsMap,
+                    conversationId: effectiveConvId,
+                    isStreaming: true,
+                  },
+                ];
+                setChatByConv((p) => ({ ...p, [effectiveConvId]: updated }));
+                return updated;
+              });
+            },
+            onToken: (token) => {
+              currentStreamedText += token;
+              setChat((prev) => {
+                const updated = prev.map((m) =>
+                  m.id === assistantId ? { ...m, text: ensureRupees(currentStreamedText) } : m
+                );
+                setChatByConv((p) => ({ ...p, [effectiveConvId]: updated }));
+                return updated;
+              });
+            },
+            onMetadata: (meta) => {
+              structuredMeta = meta;
+            },
+            onError: (errPayload) => {
+              console.error('SSE error:', errPayload);
+              setChatError(errPayload?.error || errPayload?.message || 'Chat stream encountered an error.');
+            },
+            onDone: () => {
+              // Stream complete
+            },
+            signal: controller.signal,
+          },
+          graphSpan,
+          'xgboost',
+          'baseline',
+          effectiveConvId || null,
+        );
+
+        setBackendOnline(true);
+      } catch (err) {
+        if (err.name === 'AbortError') {
+          // User clicked stop
+        } else {
+          // Fallback to local deterministic execution
+          setBackendOnline(false);
+          const fallbackText = localInsight.answer;
+          currentStreamedText = fallbackText;
+        }
+      } finally {
+        setIsStreaming(false);
+        setLoading(false);
+        abortControllerRef.current = null;
+      }
     }
 
     const finalAnswer = ensureRupees(currentStreamedText || localInsight.answer);
@@ -583,23 +637,27 @@ export function FinTwinProvider({ children }) {
       agents: structuredMeta?.agents || localAgentsMap,
       collaborationRounds: structuredMeta?.collaboration_rounds || 4,
       collaborationLog: structuredMeta?.collaboration_log || [],
-      verdict: structuredMeta?.verdict || (profile.savings >= 0 ? 'Surplus Positive & Feasible' : 'Cashflow Deficit Warning'),
+      verdict: structuredMeta?.verdict || (!months.length ? null : profile.savings >= 0 ? 'Income covers recorded costs' : 'Spending exceeds income'),
       verdictTone: structuredMeta?.verdict_tone || (profile.savings > 0 ? 'good' : profile.savings < 0 ? 'alert' : 'warn'),
-      keyFigures: structuredMeta?.key_figures || [
-        { label: 'Monthly Inflows', value: currency(profile.income) },
-        { label: 'Monthly Outflows', value: currency(profile.outflow) },
-        { label: 'Net Surplus', value: currency(profile.savings) },
-      ],
-      assumptions: structuredMeta?.assumptions || [
-        'Calibrated across verified monthly ledger statements',
-        'Inflation baseline set to 6.5% p.a.',
-      ],
-      confidence: structuredMeta?.confidence || 0.94,
-      mathSteps: structuredMeta?.math_steps || [
+      keyFigures: structuredMeta?.key_figures?.map((figure) =>
+        figure.label === 'Credit Score' && Number(figure.value) === 0
+          ? { ...figure, value: 'Not entered' }
+          : figure
+      ) || (!months.length ? [] : [
+        { label: 'Money received', value: currency(profile.income) },
+        { label: 'Money spent', value: currency(profile.outflow) },
+        { label: 'Money left', value: currency(profile.savings) },
+      ]),
+      assumptions: structuredMeta?.assumptions || (!months.length ? [] : [
+        'Based on monthly records',
+        'Assumes prices rise by 6.5% a year',
+      ]),
+      confidence: structuredMeta?.confidence ?? null,
+      mathSteps: structuredMeta?.math_steps || (!months.length ? [] : [
         `1. Monthly Income: ${currency(profile.income)}`,
-        `2. Total Outflows (Spent + EMI + Misc): ${currency(profile.outflow)}`,
-        `3. Remaining Surplus: ${currency(profile.savings)}`,
-      ],
+        `2. Spending, loan payments and fees: ${currency(profile.outflow)}`,
+        `3. Money left: ${currency(profile.savings)}`,
+      ]),
       vizPayload: structuredMeta?.viz_payload || null,
       disclaimer: 'Estimates, not financial advice.',
       conversationId: effectiveConvId,
@@ -614,17 +672,6 @@ export function FinTwinProvider({ children }) {
       setChatByConv((p) => ({ ...p, [effectiveConvId]: updated }));
       return updated;
     });
-
-    // Persist assistant message to backend database if online
-    if (user && backendOnline && !effectiveConvId.startsWith('conv-') && effectiveConvId !== 'default') {
-      saveChatMessageAPI({
-        role: 'assistant',
-        content: finalAnswer,
-        metric: finalMsg.metric,
-        title: finalMsg.title,
-        conversation_id: effectiveConvId,
-      }).catch((err) => console.warn('Could not persist assistant message:', err));
-    }
 
     if (finalMsg.vizPayload) {
       setActiveViz(finalMsg.vizPayload);
@@ -643,6 +690,7 @@ export function FinTwinProvider({ children }) {
     months, setMonths,
     profile,
     chat, setChat,
+    clearChat,
     theme, toggleTheme,
     forecast,
     pieData,
@@ -668,6 +716,7 @@ export function FinTwinProvider({ children }) {
   return <FinTwinContext.Provider value={value}>{children}</FinTwinContext.Provider>;
 }
 
+/* eslint-disable react-refresh/only-export-components */
 export function useFinTwin() {
   const ctx = useContext(FinTwinContext);
   if (!ctx) {

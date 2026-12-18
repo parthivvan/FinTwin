@@ -1,0 +1,154 @@
+.account-view {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  width: min(87%, var(--intro-width));
+  margin: var(--grid-gap) auto;
+  border: var(--hair);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: clip;
+  background: var(--bg-card);
+  min-height: calc(100dvh - var(--ftnav-height) - 78px - 2 * var(--grid-gap));
+}
+.account-example,
+.account-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--gutter);
+  gap: var(--grid-gap);
+  min-width: 0;
+}
+.account-example {
+  background: var(--soft);
+  color: var(--ink);
+}
+.account-example > p {
+  font: 500 var(--small) var(--font-mono);
+  color: var(--accent);
+}
+.account-example h2,
+.account-panel h1 {
+  font-size: var(--title);
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+  margin: 0;
+}
+.account-example .flow {
+  padding: 0;
+}
+.account-example .flow figcaption {
+  width: 100%;
+}
+.account-example .flow svg {
+  min-width: 100px;
+}
+.account-example button,
+.account-panel .forgot {
+  display: flex;
+  align-items: center;
+  gap: var(--s);
+  background: none;
+  color: var(--accent);
+  border: none;
+  padding: var(--sm) 0;
+  font-size: var(--base);
+  font-weight: 600;
+}
+.account-panel .forgot {
+  color: var(--accent);
+  align-self: center;
+}
+.account-panel {
+  max-width: 520px;
+  width: 100%;
+  margin: auto;
+}
+.account-modes {
+  display: flex;
+  padding: var(--u);
+  background: var(--soft);
+  border-radius: var(--corner);
+}
+body .account-panel .account-modes button {
+  border-radius: var(--segment) !important;
+  background: none;
+  color: var(--text-secondary);
+  border: 0;
+  padding: var(--sm) var(--u);
+  font-weight: 700;
+  flex: 1;
+}
+body .account-panel .account-modes button[aria-pressed='true'] {
+  background: var(--bg-card);
+  box-shadow: var(--shadow);
+  color: var(--accent);
+}
+.account-panel .auth-form-body,
+.account-panel .auth-input-group {
+  display: grid;
+  gap: var(--m);
+}
+.account-panel .auth-input-group {
+  gap: var(--s);
+}
+.account-panel .auth-input-group input {
+  width: 100%;
+  min-height: 48px;
+  padding: var(--sm);
+  border: 1px solid var(--border-strong);
+  font-size: var(--base);
+}
+.account-panel .auth-input-group label {
+  color: var(--text-primary);
+  font-size: var(--small);
+}
+.account-panel .password-field input {
+  padding-right: var(--xxl);
+}
+.account-panel .forgot {
+  justify-self: center;
+}
+.account-modes button:hover,
+.account-example button:hover {
+  text-decoration: underline;
+}
+@media (max-width: 960px) {
+  .account-view {
+    width: 89%;
+    min-height: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .account-example {
+    order: 2;
+    padding: var(--pad);
+  }
+  .account-example .flow,
+  .account-example h2,
+  .account-example p {
+    display: none;
+  }
+  .account-example button {
+    justify-content: center;
+  }
+  .account-panel {
+    padding: var(--pad);
+    flex: 1;
+  }
+}
+
+html[data-theme] .account-example h2 {
+  font-size: var(--title);
+  line-height: 1.06;
+  letter-spacing: -.054em;
+}
+.account-example button {
+  align-self: flex-start;
+  border: 1px solid var(--accent);
+  padding: var(--sm) var(--l);
+  min-height: 51px;
+}
+@media (max-width: 960px) {
+  .account-example button { align-self: center; padding-inline: var(--sm); }
+}

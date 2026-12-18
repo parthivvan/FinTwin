@@ -1,7 +1,7 @@
-import React, { Component } from 'react';
+import { Component } from 'react';
 
 /**
- * Global error boundary — catches render errors in the route tree and shows
+ * Global error boundary - catches render errors in the route tree and shows
  * a friendly, recoverable fallback instead of a blank screen.
  */
 export default class ErrorBoundary extends Component {
@@ -20,6 +20,7 @@ export default class ErrorBoundary extends Component {
 
   render() {
     if (this.state.hasError) {
+      if (this.props.fallback) return this.props.fallback;
       return (
         <div className="error-boundary" role="alert">
           <h2>Something went wrong</h2>

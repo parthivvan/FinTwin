@@ -69,7 +69,7 @@ async def test_conversation_lifecycle(user_a: dict, async_client: AsyncClient):
     assert verify_resp.status_code == 404
 
 
-async def test_suggested_prompts(async_client: AsyncClient):
+async def test_suggested_prompts(user_a: dict, async_client: AsyncClient):
     sample_months = [
         {
             "month": "2024-01",
@@ -82,7 +82,7 @@ async def test_suggested_prompts(async_client: AsyncClient):
             "money_spent": 30000,
         }
     ]
-    resp = await async_client.post("/chat/suggested-prompts", json=sample_months)
+    resp = await async_client.post("/chat/suggested-prompts", json=sample_months, headers=user_a["headers"])
     assert resp.status_code == 200
     prompts = resp.json()
     assert isinstance(prompts, list)
@@ -92,7 +92,7 @@ async def test_suggested_prompts(async_client: AsyncClient):
         assert "category" in p
 
 
-async def test_chat_non_streaming(async_client: AsyncClient):
+async def test_chat_non_streaming(user_a: dict, async_client: AsyncClient):
     payload = {
         "question": "Can I afford a ₹75L house?",
         "months": [
@@ -111,7 +111,7 @@ async def test_chat_non_streaming(async_client: AsyncClient):
         "model": "xgboost",
         "scenario": "baseline",
     }
-    resp = await async_client.post("/chat", json=payload)
+    resp = await async_client.post("/chat", json=payload, headers=user_a["headers"])
     assert resp.status_code == 200
     data = resp.json()
     assert "answer" in data
@@ -123,7 +123,7 @@ async def test_chat_non_streaming(async_client: AsyncClient):
     assert "₹" in data["answer"]
 
 
-async def test_chat_streaming_sse(async_client: AsyncClient):
+async def test_chat_streaming_sse(user_a: dict, async_client: AsyncClient):
     payload = {
         "question": "What is my current monthly surplus?",
         "months": [
@@ -142,7 +142,7 @@ async def test_chat_streaming_sse(async_client: AsyncClient):
         "model": "xgboost",
         "scenario": "baseline",
     }
-    resp = await async_client.post("/chat/stream", json=payload)
+    resp = await async_client.post("/chat/stream", json=payload, headers=user_a["headers"])
     assert resp.status_code == 200
     assert "text/event-stream" in resp.headers.get("content-type", "")
 

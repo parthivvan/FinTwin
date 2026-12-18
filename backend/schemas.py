@@ -5,7 +5,7 @@ import uuid
 
 
 class FinancialMonth(BaseModel):
-    month: str = Field(..., pattern=r"^\d{4}-\d{2}$")
+    month: str = Field(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     active_income: float = Field(default=0, ge=0)
     passive_income: float = Field(default=0, ge=0)
     credit_score: float = Field(default=0, ge=0, le=900)
@@ -27,7 +27,7 @@ class FinancialMonthResponse(FinancialMonth):
 class ScenarioRequest(BaseModel):
     months: List[FinancialMonth]
     model: Literal["xgboost", "lstm", "prophet", "qwen"] = "xgboost"
-    scenario: str = "baseline"
+    scenario: Literal["baseline", "home", "mba", "inflation", "vehicle", "downturn", "jobloss"] = "baseline"
     horizon: int = Field(default=12, ge=1, le=120)
 
 
@@ -35,7 +35,7 @@ class ChatRequest(BaseModel):
     question: str
     months: List[FinancialMonth]
     model: Literal["xgboost", "lstm", "prophet", "qwen"] = "xgboost"
-    scenario: str = "baseline"
+    scenario: Literal["baseline", "home", "mba", "inflation", "vehicle", "downturn", "jobloss"] = "baseline"
     horizon: int = Field(default=12, ge=1, le=120)
 
 

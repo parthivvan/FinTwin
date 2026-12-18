@@ -1,217 +1,134 @@
-﻿# Implementation Plan
+# Implementation Plan — FinTwin Frontend Hardening (Review Update)
 
 ## Overview
 
-Make the **`frontend/` Vite + React app** production-ready by adding tooling (ESLint, Prettier, Vitest), eliminating dead code and duplicated utilities, replacing the monolithic prop-drilled `App.jsx` state hub with a Context provider and route-level code splitting, hardening the API layer and error handling, adding meta/SEO and accessibility fundamentals, and **removing the unused `dashboard/` Next.js scaffold** from the repository. The goal is a clean, maintainable, linted, and test-covered single frontend that builds deterministically, while preserving the existing visual design and the local/resilient twin simulation behavior that already powers the app without a live backend.
+The goal is unchanged from the original pass: make the **`frontend/` Vite + React app** production-ready (linting, formatting, tests), eliminate dead/duplicated utilities, replace the monolithic state hub with a Context provider and route-level code splitting, harden the API layer and a11y/meta, and drop the unused `dashboard/` scaffold. **This revision reflects a code review of the current working tree** (frontend **and** backend). Most of the original plan is *already implemented and staged/unstaged in the repo*; this document marks what is **DONE**, what **REMAINS**, and the exact steps to finish.
 
-Scope: `frontend/` (the real app) and repo hygiene around `dashboard/` removal. The **backend, agents, and ML pipeline are out of scope** and must be treated as a frozen external dependency (the Vite app currently `fetch`es `http://localhost:8000`).
+Scope: Frontend hardening only. The **backend (`backend/`), agents, and ML pipeline are out of scope and frozen** (the Vite app `fetch`es `http://localhost:8000` and falls back to the local twin engines when offline).
 
-Context: The app already works â€” it renders 7 routes, persists `user`/`months`/`chat`/`theme` to localStorage, polls `/health`, and falls back to local "simulation engines" when the backend is offline. The priority is *hardening*, not feature work or redesign. Avoid large CSS rewrites (3608-line `styles.css` + 1070-line `LandingPage.css` carry the visual design); consolidate only where it fixes the runtime-injected Navbar styles.
+### Current state summary (from review)
 
+**Already DONE in the working tree:**
+- **Context + routing:** `frontend/src/store/FinTwinContext.jsx` (`FinTwinProvider` + `useFinTwin()`) provided in `main.jsx` (inside `BrowserRouter`, wrapped in `React.StrictMode`); `App.jsx` is now a thin shell using `React.lazy` per page, `<ErrorBoundary>`, `<Suspense fallback={<PageFallback/>}>`, and a `*` → `/` redirect. New `PrivacyPage` and `TermsPage` routes added.
+- **Tooling:** `eslint.config.js` (flat config, react-hooks/refresh rules), `vitest.config.js`, `playwright.config.js`, `.prettierrc.json`, `.prettierignore`, and `lint`/`lint:fix`/`format`/`format:check`/`test`/`test:run`/`test:watch`/`test:coverage`/`test:e2e*` scripts in `frontend/package.json`. `prop-types` added; `@react-spring/web` removed.
+- **Libraries:** `lib/format.js` (canonical `currency`, `toNumber`, `ensureRupees`, `formatMonthLabel`, `formatMonthLong`, `average`, `latestByMonth`, `sortByMonthAsc`, `STORAGE_KEYS`, `loadStoredValue`, `storeValue`); `lib/hooks.js` (`usePageTitle`, `useLocalStorage`); `lib/twinEngine.js` (exports `demoMonths`, `buildProfile`, `buildForecast`, `buildInsight`, `SCENARIO_PRESETS`, `MODEL_OPTIONS`, `simulateLocalScenario`, `evaluateLocalAgents`).
+- **API:** `api.js` has a centralized `request(path, {method, body, timeout, auth})` wrapper (AbortController timeout, JSON guard, error normalization, Bearer token), `toBackendMonth()`, streaming chat (`askChatStream`), conversation CRUD, auth, and a re-export `export { SCENARIO_PRESETS, MODEL_OPTIONS, simulateLocalScenario, evaluateLocalAgents, demoMonths } from './lib/twinEngine'` for not-yet-migrated imports.
+- **Meta/a11y:** `index.html` has `lang="en"`, meta description, `theme-color`, OG/Twitter, canonical, favicon `<link>`, font `preconnect`, inline theme-init, `<noscript>`. `public/favicon.svg`, `public/CNAME`, `vercel.json` present. `styles.css` has `:focus-visible` (~line 8734). `FinancialHealthGauge.jsx` has `role="img"` + `aria-label`.
+- **`dashboard/`:** removed (0 tracked files; path absent).
+
+**Backend (frozen, for reference only):** FastAPI app at `backend/app.py`, `backend/config.py`, `backend/init_db.py`, `backend/schemas.py` (Pydantic `FinancialMonth`, `ScenarioRequest`, `ChatRequest`, `UserCreate/Login`/`Token`, etc.), routers in `backend/api/`, engines in `backend/core/`, agents in `backend/agents/`, training in `backend/training/`, DB in `backend/database/`. `uvicorn app:app` entry confirmed. Not modified.
 ---
 
 ## Types
 
-The project is plain JavaScript (JSX). There is no TypeScript; converting to TS is explicitly out-of-scope for this pass. Below are the canonical data shapes the frontend already relies on, plus the PropTypes contracts that should be added to enforce them at the component boundaries.
+Plain JavaScript/JSX — no TS conversion in scope. The canonical shapes the frontend already relies on (unchanged from the original plan, confirmed in the reviewed code):
 
-### `FinancialMonth` (camelCase, frontend value object)
-```js
-{
-  id: string,            // e.g. "2024-01-0.4821" (client-generated)
-  month: string,         // "YYYY-MM"
-  activeIncome: number,
-  passiveIncome: number,
-  creditScore: number,   // 0..900
-  loansOutstanding: number,
-  emiMonthly: number,
-  miscellaneousCharges: number,
-  moneySpent: number,
-}
-```
-Serialized via `toBackendMonth()` in `api.js` to the snake_case backend `FinancialMonth` (see `backend/schemas.py` â€” mirror of those fields).
+- **`FinancialMonth`** (camelCase value object) — fields `id, month ("YYYY-MM"), activeIncome, passiveIncome, creditScore (0..900), loansOutstanding, emiMonthly, miscellaneousCharges, moneySpent`; serialized via `toBackendMonth()` → snake_case backend `FinancialMonth` (mirrors `backend/schemas.py`).
+- **`TwinProfile`** (from `buildProfile`) — `monthsTracked, income, outflow, savings, creditScore, loanBalance, emi, avgIncome, avgOutflow, avgSpent, avgMisc, avgEmi, spendingTrend`.
+- **`ForecastPoint`** — `{ month, income, expense, savings, netWorth }` (+ `index`/`debtDrag` added by `simulateLocalScenario`).
+- **`AgentVerdict`** — `{ id:'spending|investment|risk|goal', name, icon, color, score(0..100), status, headline, analysis, recommendation }`.
+- **`ScenarioPreset` / `ModelOption`** — defined in `lib/twinEngine.js` (`SCENARIO_PRESETS`, `MODEL_OPTIONS`).
 
-### `TwinProfile` (computed, in-memory)
-```js
-{
-  monthsTracked: number,
-  income: number,        // activeIncome+passiveIncome of latest month
-  outflow: number,       // moneySpent+emiMonthly+miscellaneousCharges
-  savings: number,       // income - outflow
-  creditScore: number,
-  loanBalance: number,
-  emi: number,
-  avgIncome: number, avgOutflow: number, avgSpent: number,
-  avgMisc: number, avgEmi: number,
-  spendingTrend: number, // latest vs previous month delta ratio
-}
-```
-
-### `ForecastPoint`
-```js
-{ month: string, income: number, expense: number, savings: number, netWorth: number }
-```
-`simulateLocalScenario()` adds `index: number` and `debtDrag: number` per point.
-
-### `AgentVerdict`
-```js
-{
-  id: 'spending'|'investment'|'risk'|'goal',
-  name: string, icon: string, color: string,
-  score: number,         // 0..100
-  status: string, headline: string,
-  analysis: string, recommendation: string,
-}
-```
-
-### `ScenarioPreset` and `ModelOption`
-Stable-shaped config objects already exported from `api.js` as `SCENARIO_PRESETS` and `MODEL_OPTIONS` (fields `id/name/badge/icon/color/description/incomeShock/expenseShock/debtShock` and `id/name/tag/speed` respectively). These moves verbatim into `lib/twinEngine.js`.
-
-### PropTypes contracts (new)
-Add `prop-types` and declare `PropTypes.shape({...})` on the pages/components that currently accept the broad `commonProps` bag, documenting which props each page actually consumes (e.g. `RecordsPage` needs only `months`, `setMonths`, `demoMonths`). Pages that spread `{...commonProps}` should be changed to list explicit props (already done in `DashboardPage`, `AgentsPage`, `ScenariosPage`, `RecordsPage`, `AuthPage`; `ChatPage`/`LandingPage` keep a curated explicit list).
+No new `prop-types` contracts are strictly required; components already destructure explicit props (e.g. `ScenariosPage({ profile, months, _theme })`). Prop drilling persists at the `App.jsx` level (a `{...commonProps}` bag is still spread — see Remaining item R8).
 
 ---
 
 ## Files
 
-### New files
+### Already created / modified (DONE — verify only)
 
-| Path | Purpose |
-|------|---------|
-| `frontend/eslint.config.js` | ESLint flat config (Vite React: `@eslint/js`, `eslint-plugin-react-hooks`, `eslint-plugin-react-refresh`, `globals`, `eslint-plugin-jsx-a11y`). Lints `src/**`. |
-| `frontend/.prettierrc.json` | Prettier config (single quote, semi, trailing comma, printWidth 120 to match existing style). |
-| `frontend/.prettierignore` | Ignore `node_modules`, `dist`, `package-lock.json`. |
-| `frontend/vitest.setup.js` | Imports `@testing-library/jest-dom`. |
-| `frontend/src/lib/format.js` | Canonical pure formatting helpers (`currency`, `toNumber`, `ensureRupees`, `formatMonthLabel`, `average`, `latestByMonth`, `sortByMonthAsc`). Single source of truth; deletes ~7 duplicate definitions. |
-| `frontend/src/lib/twinEngine.js` | The **local twin simulation engine** â€” moves `buildProfile`, `buildForecast`, `buildInsight`, `simulateLocalScenario`, `evaluateLocalAgents`, `SCENARIO_PRESETS`, `MODEL_OPTIONS`, and `demoMonths` out of `App.jsx` and `api.js`. Pure functions â†’ unit-testable. |
-| `frontend/src/lib/hooks.js` | `usePageTitle(title)` (sets `document.title`) and `useLocalStorage(key, initial)` (state synced to localStorage). |
-| `frontend/src/store/FinTwinContext.jsx` | `FinTwinProvider` + `useFinTwin()` hook. Owns all app state & actions currently in `App.jsx` (user/months/chat/theme/backendOnline/graph/question/modelAnswer + persistence + heartbeat + quick demo + question send). |
-| `frontend/src/components/ErrorBoundary.jsx` | Class component with `componentDidCatch`; friendly fallback with "Reload" button + error detail. |
-| `frontend/src/components/PageFallback.jsx` | `<Suspense>` fallback (branded skeleton). |
-| `frontend/public/favicon.svg` | App favicon (twin/gem mark, lavender palette). Creates missing `public/` dir. |
-| `frontend/src/__tests__/*.test.js(x)` | New test files (see Testing section). |
-
-### Modified files
+| Path | Status |
+|------|--------|
+| `frontend/eslint.config.js`, `.prettierrc.json`, `.prettierignore`, `vitest.config.js`, `playwright.config.js`, `vitest.setup.js`, `src/test/setup.js` | DONE |
+| `frontend/src/lib/format.js`, `lib/hooks.js`, `lib/twinEngine.js` | DONE |
+| `frontend/src/store/FinTwinContext.jsx` | DONE |
+| `frontend/src/App.jsx`, `src/main.jsx` | DONE |
+| `frontend/src/api.js` (`request()`, stream, re-export) | DONE |
+| `frontend/src/components/ErrorBoundary.jsx`, `PageFallback.jsx` | DONE |
+| `frontend/src/components/FinancialHealthGauge.jsx` (a11y) | DONE |
+| `frontend/index.html`, `public/favicon.svg`, `public/CNAME`, `vercel.json` | DONE |
+| `frontend/src/pages/PrivacyPage.jsx`, `TermsPage.jsx`, `ChatPage.css`, `ScenariosPage.jsx` | DONE |
+| `frontend/package.json` (scripts + deps), root `package.json` (runner scripts) | DONE |
+| `dashboard/**` removal | DONE |
+### Remaining file changes (REQUIRED to finish)
 
 | Path | Change |
 |------|--------|
-| `frontend/src/App.jsx` | Slash the monolith: consume `useFinTwin()`, drop local `buildProfile/buildForecast/buildInsight/demoMonths` and the localStorage `useEffect`s, import engine pieces from `lib/twinEngine.js`, make `handleQuestionSend`/`handleQuickDemo` thin consumers of the context. Add `React.lazy` per page, wrap routes in `<ErrorBoundary>` + `<Suspense fallback={<PageFallback/>}>`. |
-| `frontend/src/api.js` | Strip simulation engines/constants into `lib/twinEngine.js`. Keep only network fns (`askChat`, `healthCheck`, `loginUser`, `registerUser`, `fetchTwinProfile`, `simulateScenarioAPI`, `fetchDatasetsSummary`). Add shared `request(path, opts)` helper (AbortController timeout, JSON guard, error normalization, optional `Authorization` from `localStorage['fintwinai:token']`). Wire or remove `fetchTwinProfile`. |
-| `frontend/src/main.jsx` | Wrap `<App/>` in `<FinTwinProvider>` (inside `BrowserRouter`). |
-| `frontend/src/ChatPage.jsx` | Use `lib/format.js` for `ensureRupees`/`currency`; consume context or explicit props; add `aria-live="polite"` on answer, semantic/`aria-pressed` graph toggle buttons. |
-| `frontend/src/DashboardPage.jsx` | Use `lib/format.js` for `currency`/`formatMonthLabel`; add `usePageTitle('Dashboard')`. |
-| `frontend/src/pages/RecordsPage.jsx` | Use `lib/format.js`; move inline table-action `style` objects into `styles.css` classes; add `usePageTitle('Records')`. |
-| `frontend/src/pages/ScenariosPage.jsx` | Use `lib/format.js`; drop unused `simulateScenarioAPI` import; add `usePageTitle('Scenarios')`. |
-| `frontend/src/pages/AgentsPage.jsx` | Use `lib/format.js`; add `usePageTitle('Agents')`. |
-| `frontend/src/pages/AuthPage.jsx` | Centralize token write via shared helper; add `usePageTitle('Sign In')`; add `autoComplete` attrs. |
-| `frontend/src/pages/LandingPage.jsx` | Use `lib/format.js` for `currency`; add `usePageTitle('FinTwinAI')`. |
-| `frontend/src/components/Navbar.jsx` | Remove runtime `STYLE_ID`/`FTNAV_CSS` `<style>` injection; move `ftnav-*` CSS into `styles.css`. Behavior unchanged. |
-| `frontend/src/components/FinancialHealthGauge.jsx` | Add `role="img"` + `aria-label` (score) on gauge container. No visual change. |
-| `frontend/src/styles.css` | Append `ftnav-*` block; add global `:focus-visible` outline + `.sr-only` utility. Do NOT refactor the 3608-line body. |
-| `frontend/index.html` | Add `lang="en"`, meta description, `theme-color`, Open Graph/Twitter, canonical, font `preconnect`/`dns-prefetch`, `<link rel="icon" href="/favicon.svg">`, no-JS fallback. |
-| `frontend/vite.config.js` | Add `test` block (Vitest: `environment:'jsdom'`, `setupFiles:'./vitest.setup.js'`, `globals:true`, `css:false`). Keep alias/server. |
-| `frontend/package.json` | Scripts `lint`, `lint:fix`, `format`, `format:check`, `test`, `test:watch`. Remove `@react-spring/web`. Add `prop-types` + devDeps. |
-| `.gitignore` | Add `dashboard/`, `coverage/`, `frontend/coverage/`. |
-| `README.md` | Single-frontend architecture, new lint/test commands, note `dashboard/` removed. |
-| `package.json` (root) | Runner scripts (`dev:frontend`, `build:frontend`, `lint:frontend`, `test:frontend`); clear description. |
+| `frontend/src/components/Navbar.jsx` | **Remove the runtime `<style>` injection.** Delete `STYLE_ID`, `FTNAV_CSS`, and the `useInjectedStyles(FTNAV_CSS)` call (currently ~line 606, using `document.getElementById(STYLE_ID)` / `style.id = STYLE_ID`). Move the `ftnav-*` CSS block verbatim into `styles.css`. Behavior otherwise unchanged. |
+| `frontend/src/styles.css` | Append the full `ftnav-*` block moved from `Navbar.jsx`; add the `.sr-only` utility (only `:focus-visible` exists today). Do **not** refactor the 3600+ line body. |
+| `frontend/src/lib/utils.js` | **Delete** — dead duplicate of `format.js`/`twinEngine.js` (`toNumber`, `currency`, `ensureRupees`, `average`, `latestByMonth`, `readJson`/`writeJson`, `STORAGE_KEYS`, `defaultInsight`, `graphViews`, `spanOptions`, `suggestedQuestions`, `MODEL_OPTIONS`, `SCENARIO_PRESETS`, `evaluateLocalAgents`). Only `utils.test.js` imports it. |
+| `frontend/src/lib/utils.test.js` | **Delete or repoint:** port still-valid asserts (INR formatting, `ensureRupees`, engine math) to new `format.test.js`/`twinEngine.test.js`. |
+| `frontend/src/pages/ScenariosPage.jsx` | Replace the local `function currency(val){...}` (~line 46) with `currency` imported from `../lib/format`. Keep `usePageTitle`. |
+| `frontend/src/pages/Scenariospage.css` | **Delete** (untracked, case-mismatched, imported by nothing — dead file). |
+| `frontend/vite.config.js` / `vitest.config.js` | **Resolve the Vitest config conflict:** `vite.config.js` `test` block (setup `./vitest.setup.js`) vs separate `vitest.config.js` (setup `./src/test/setup.js`, which wins). Keep exactly one config + one setup file (recommend `vitest.config.js` + `src/test/setup.js`). |
+| `.gitignore` | Add `coverage/`, `frontend/coverage/` (only `.coverage` is listed); optionally add `dashboard/`. |
+| `frontend/src/App.jsx` | **(Optional R8)** Stop spreading `{...commonProps}`; pass only the explicit props each page needs (pages already destructure explicit props). |
+| `README.md` (root / frontend) | Verify docs note single-frontend arch, new lint/test commands, `dashboard/` removal. Text only. |
 
-### Deleted files
+### New test files (REQUIRED)
 
-| Path | Reason |
-|------|--------|
-| `dashboard/**` (whole dir incl. `app/`, `public/`, configs, `.next`, `node_modules`, lockfiles, `AGENTS.md`, `CLAUDE.md`, `README.md`) | Unused `create-next-app` scaffold; duplicates `frontend/`. `git rm -r dashboard` + remove untracked build dirs. No source references it. |
-| `frontend/src/pages/LandingPage.css` | **Stretch/optional:** merge safely into `styles.css` only after visual diff; otherwise keep. |
-
-### Repo hygiene (git-level)
-
-| Path | Reason |
-|------|--------|
-| 40+ deleted root `*.png` screenshots | Working tree already has them deleted; commit the removal to stop repo bloat (or move to `docs/screenshots`). Final decision in Implementation Order step 1. |
+| Path | Purpose |
+|------|---------|
+| `frontend/src/__tests__/format.test.js` | Port `currency`/`ensureRupees`/`average`/`latestByMonth`/`formatMonthLabel` asserts. |
+| `frontend/src/__tests__/twinEngine.test.js` | `buildProfile`/`buildForecast`/`buildInsight`/`simulateLocalScenario`/`evaluateLocalAgents` + preset/model shape. |
+| `frontend/src/__tests__/FinTwinContext.test.jsx` | Theme toggle + demo seed persistence (mocked `fetch`). |
+| `frontend/src/__tests__/AuthPage.test.jsx` | Login/register + error banner (mocked `fetch`). |
+| `frontend/src/__tests__/Navbar.test.jsx` | Active route, theme toggle, logout (context + `MemoryRouter`). |
+| `frontend/src/__tests__/App.test.jsx` | Route smoke test + `*` → `/` redirect (mocked lazy pages). |
 ---
 
 ## Functions
 
-### New (in `frontend/src/lib/format.js`)
-Pure, exported, unit-tested (moved from App.jsx and page files to remove ~7 duplicates):
-- `currency(value)` — INR formatter.
-- `toNumber(value)` — finite number or 0.
-- `ensureRupees(text)` — replaces $/USD with INR.
-- `formatMonthLabel(month)` — "Jan 2024".
-- `average(values)`, `latestByMonth(months)`, `sortByMonthAsc(months)`.
+### DONE
+- `lib/format.js`: `currency, toNumber, ensureRupees, formatMonthLabel, formatMonthLong, average, latestByMonth, sortByMonthAsc, loadStoredValue, storeValue` (+ `STORAGE_KEYS`).
+- `lib/hooks.js`: `usePageTitle`, `useLocalStorage`.
+- `lib/twinEngine.js`: `buildProfile, buildForecast, buildInsight, simulateLocalScenario, evaluateLocalAgents` + consts `demoMonths, SCENARIO_PRESETS, MODEL_OPTIONS`.
+- `api.js`: `request()` wrapper; `toBackendMonth`; `askChat`, `askChatStream`, auth/conversation/dataset/month functions; re-export of engine symbols from `twinEngine`.
 
-### New (in `frontend/src/lib/twinEngine.js`)
-Moved verbatim (were `App.jsx:81/126/151/26` and `api.js:209/244`):
-- `buildProfile(months)`, `buildForecast(profile, months, span)`, `buildInsight(question, profile, forecast)`.
-- `simulateLocalScenario(profile, months, scenarioKey, modelKey, horizon)`, `evaluateLocalAgents(profile, months)`.
-- Constants `scenarioPresets` (was `SCENARIO_PRESETS`), `modelOptions` (was `MODEL_OPTIONS`), `demoMonths`.
-
-### New (in `frontend/src/lib/hooks.js`)
-- `usePageTitle(title)` — sets `document.title`.
-- `useLocalStorage(key, initial)` — localStorage-backed state (replaces `readJson`/`writeJson`).
-
-### New (in `frontend/src/api.js`)
-- `request(path, { method='GET', body, timeout=8000, auth=true })` — AbortController timeout, JSON guard, error normalization, optional Authorization header. Backs all API fns.
-
-### Modified
-- `App.jsx` `handleQuestionSend`/`handleQuickDemo` → thin wrappers delegating to context; keep the local-fallback-first behavior for offline demos.
-- `api.js` `askChat/healthCheck/registerUser/loginUser/fetchTwinProfile/simulateScenarioAPI/fetchDatasetsSummary` → reimplement over `request()`; keep `toBackendMonth`.
-- `Navbar.jsx` → drop the runtime style-tag injection effect; keep `isRouteActive`/`go`/theme/logout, now reading from context.
-- `FinTwinContext.jsx` → owns/defines `toggleTheme`, `handleQuickDemo`, `handleQuestionSend`, `handleLogout`.
-
-### Removed
-- Duplicate `currency`/`toNumber`/`formatMonthLabel`/`ensureRupees` across `App.jsx`, `ChatPage.jsx`, `DashboardPage.jsx`, `RecordsPage.jsx`, `ScenariosPage.jsx`, `AgentsPage.jsx`, `LandingPage.jsx` → migrated to `lib/format.js`.
-- Dead `fetchTwinProfile` / `fetchDatasetsSummary` (no caller) → delete `fetchDatasetsSummary`; wire-or-delete `fetchTwinProfile`.
-- Unused `simulateScenarioAPI` import in `ScenariosPage.jsx`.
+### REMAINING
+- **Remove** local `currency` in `ScenariosPage.jsx`; import from `lib/format`.
+- **Remove** all duplicated helpers in `lib/utils.js` (delete file) and re-home its tested behavior.
+- **Remove** `STYLE_ID`/`FTNAV_CSS`/`useInjectedStyles` in `Navbar.jsx` (fold CSS into `styles.css`).
 
 ---
 
-## Classes (Components)
+## Classes / Components
 
-### New
-- `ErrorBoundary.jsx` (class comp) — `getDerivedStateFromError`/`componentDidCatch`; fallback UI with Reload button. Wraps `<Routes>`.
-- `FinTwinProvider` + `useFinTwin()` hook in `FinTwinContext.jsx` (provided in `main.jsx`; throws if used outside).
+### DONE
+- `FinTwinProvider` + `useFinTwin()` in `store/FinTwinContext.jsx` (throws outside provider); provided in `main.jsx`.
+- `ErrorBoundary` (class, fallback + Reload) wrapping `<Routes>`; `PageFallback` `<Suspense>` fallback.
+- Thin `App.jsx` router shell with `lazy()` pages.
+- `FinancialHealthGauge` a11y pass.
 
-### Modified
-- `App.jsx` — thin router shell (context + lazy pages + Suspense + ErrorBoundary).
-- `Navbar.jsx` — context-driven, no runtime `<style>` injection.
-
-### Removed
-- `dashboard/app/page.tsx`, `dashboard/app/layout.tsx`, `dashboard/app/globals.css` — deleted with scaffold; no replacement.
+### REMAINING
+- `Navbar.jsx` — remove the runtime style-injection effect (keep `isRouteActive`, nav, theme, logout).
+- `ScenariosPage` — use shared `currency`; add a component-level unit test.
 
 ---
 
 ## Dependencies
 
-Scope: `frontend/` only.
-
-- **Remove:** `@react-spring/web` (never imported; verified).
-- **Add (runtime):** `prop-types`.
-- **Add (dev):** `eslint`, `@eslint/js`, `globals`, `eslint-plugin-react-hooks`, `eslint-plugin-react-refresh`, `eslint-plugin-jsx-a11y`, `prettier`, `vitest`, `jsdom`, `@testing-library/react`, `@testing-library/jest-dom`, `@testing-library/user-event`.
-- **Keep (used):** `vite`, `@vitejs/plugin-react`, `@tailwindcss/vite`, `tailwindcss`, `react`, `react-dom`, `react-router-dom`, `recharts`, `lucide-react`, `framer-motion`, `clsx`, `tailwind-merge`.
-- Config files to add: `frontend/eslint.config.js`, `frontend/.prettierrc.json`, `frontend/.prettierignore`, `frontend/vitest.setup.js`. Add a Vitest `test` block to `vite.config.js` (`jsdom`, `setupFiles`, `globals`, `css:false`).
-
+Current `frontend/package.json` (verified) already satisfies the original plan: deps include `prop-types` (+ React/ReactDOM, router, recharts, lucide, framer-motion, clsx, tailwind-merge, tailwind); devDeps include eslint tooling, prettier, vitest, jsdom, testing-library, playwright. **`@react-spring/web` is already gone.** No dependency changes required. (Note: `eslint-plugin-jsx-a11y` from the original plan is **not** present; current `eslint.config.js` does not load it — add it only if stricter WCAG linting is desired.)
 ---
 
 ## Testing
 
-- Pure logic (format + twin engine) via Vitest; components via React Testing Library + `MemoryRouter`; mocked `fetch` keeps tests hermetic (no backend).
-- Test files: `format.test.js`, `twinEngine.test.js`, `FinTwinContext.test.jsx`, `AuthPage.test.jsx`, `Navbar.test.jsx`, `App.test.jsx` (under `frontend/src/__tests__/`).
-- Cover: INR formatting/ensureRupees; profile+forecast+scenario+agents math; theme/demo persistence; login/register + error banner; navbar active/toggle/logout; app route smoke + 404 redirect.
-- Scripts in `frontend/package.json`: `lint`, `lint:fix`, `format`, `format:check`, `test` (vitest run), `test:watch`.
-- Validation gates: `lint` 0 errors, `test` green, `build` success, `preview` smoke-test of every route + offline chat fallback.
+- **Existing:** `api.test.js`, `chat.test.jsx`, `hygiene.test.js`, `lib/utils.test.js` (the last depends on the dead `lib/utils.js` → must be repointed/deleted). Hooks: `vitest.setup.js`/`src/test/setup.js` (jest-dom), jsdom env.
+- **Required additions:** `format.test.js`, `twinEngine.test.js`, `FinTwinContext.test.jsx`, `AuthPage.test.jsx`, `Navbar.test.jsx`, `App.test.jsx` (see Files). Mock `fetch` so tests are hermetic (no backend).
+- **Validation gates:** `npm run lint` (0 errors) → `npm run test:run` green → `npm run build` succeeds → `npm run preview` smoke-test of every route + offline chat fallback. Resolve the duplicate Vitest config first so `test` uses the intended setup file.
 
 ---
 
 ## Implementation Order
 
-1. Repo hygiene baseline: commit/move the deleted screenshot PNGs; update root `package.json` scripts/description; update `.gitignore`.
-2. Remove `dashboard/` (`git rm -r dashboard`, drop untracked `.next`/`node_modules`); confirm no references; update `README.md`.
-3. Add tooling (ESLint/Prettier/Vitest configs + deps + scripts); baseline-fix real lint errors; commit.
-4. Extract `lib/format.js`; swap all duplicate imports; delete local copies; commit.
-5. Extract `lib/twinEngine.js`; move engine/constants from `App.jsx`/`api.js`; remove `@react-spring/web`; commit.
-6. Harden `api.js` (`request()` helper; remove dead fns/imports; keep `toBackendMonth`); commit.
-7. Refactor state into `FinTwinContext`; provide in `main.jsx`; thin `App.jsx` with lazy routes + Suspense + ErrorBoundary; update `Navbar`; manual smoke test; commit.
-8. Meta/SEO/a11y: `index.html`, `public/favicon.svg`, `usePageTitle` on pages, move Navbar CSS out of runtime injection, `:focus-visible`/`.sr-only`, gauge/chat/records a11y; commit.
-9. Add tests (Vitest config + setup + scripts, `prop-types`, 6 test files); run green; commit.
-10. Final validation & docs: `lint`, `test`, `build`, `preview`; update `README.md`; final commit; re-run searches to confirm no dashboard refs, no @react-spring, no dead imports.
+1. **Verify baseline:** run `npm run build` and `npm run test:run` in `frontend/`; capture current errors.
+2. **Navbar CSS** — move `FTNAV_CSS` block into `styles.css`, delete `STYLE_ID`/`FTNAV_CSS`/`useInjectedStyles`; grep for `ftnav-styles`; `build`/`preview` check.
+3. **Delete dead code** — remove `lib/utils.js`; port valid asserts to `format.test.js`/`twinEngine.test.js`; delete `utils.test.js` and orphaned `Scenariospage.css`; grep to confirm no imports reference them.
+4. **Consolidate Vitest config** — keep one config + one setup file (recommend `vitest.config.js` + `src/test/setup.js`); confirm `npm run test:run` picks the right setup.
+5. **Centralize ScenariosPage currency** — import `currency` from `lib/format`; remove local helper.
+6. **Testing suite** — add `format`, `twinEngine`, `FinTwinContext`, `AuthPage`, `Navbar`, `App` tests; run green.
+7. **.gitignore / docs** — add `coverage/` + `frontend/coverage/`; verify README reflects single frontend + new commands + `dashboard/` removal.
+8. **(Optional R8)** Remove the `{...commonProps}` bag in `App.jsx`; pass explicit props.
+9. **Final validation** — `lint` (0 errors), `test:run` green, `build` success, `preview` per-route smoke + offline fallback; re-grep to confirm no refs to `lib/utils`, `Scenariospage.css`, `@react-spring`, or `dashboard/`.
 
-> Risks/guard-rails: (1) Do NOT refactor the CSS bodies of `styles.css`/`LandingPage.css` (preserve visual design; move Navbar block verbatim). (2) Keep local-first fallback so the app works offline during demos. (3) `LandingPage.css` deletion is optional and gated behind a visual diff. (4) Keep lint rules permissive (hooks/jsx-a11y/refresh) — no stylistic max-lines that could block existing clean code.
+> Guard-rails: (1) Do **not** refactor the CSS bodies of `styles.css`/`LandingPage.css`/`ChatPage.css` — move the Navbar `ftnav-*` block verbatim only. (2) Preserve the local-first twin fallback so the app works offline. (3) Backend/agents/ML remain frozen — no edits. (4) Keep lint rules permissive (hooks/refresh) with no stylistic max-lines gate.

@@ -39,7 +39,7 @@ def compute_affordability(
         emi = principal / num_months
 
     current_income = float(profile.get("monthly_income", 0))
-    current_emi = float(profile.get("monthly_outflow", 0)) * float(profile.get("debt_service_ratio", 0))
+    current_emi = float(profile.get("emi_monthly", current_income * float(profile.get("debt_service_ratio", 0))))
     current_surplus = float(profile.get("monthly_surplus", 0))
 
     total_new_emi = current_emi + emi

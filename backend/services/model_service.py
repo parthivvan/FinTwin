@@ -8,10 +8,7 @@ from config import settings
 from services.groq_service import groq_service
 from core.currency import ensure_inr
 
-try:
-    from transformers import pipeline
-except Exception:
-    pipeline = None
+pipeline = None
 
 
 def _run_async(coro, timeout: float = 15.0):
@@ -101,7 +98,15 @@ class PersonalizedFinanceModelService:
         if self._generator is not None:
             return self._generator
 
+        global pipeline
         if pipeline is None:
+            try:
+                from transformers import pipeline as transformers_pipeline
+                pipeline = transformers_pipeline
+            except Exception:
+                pipeline = False
+
+        if not pipeline:
             return None
 
         candidate = Path(settings.personalized_model_dir)

@@ -1,4 +1,4 @@
-// Shared formatting helpers — single source of truth for the frontend.
+// Shared formatting helpers - single source of truth for the frontend.
 
 export const STORAGE_KEYS = {
   user: 'fintwinai:user',
@@ -74,7 +74,7 @@ function writeJson(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // storage may be unavailable (private mode, quota) — never crash the app.
+    // storage may be unavailable (private mode, quota) - never crash the app.
   }
 }
 

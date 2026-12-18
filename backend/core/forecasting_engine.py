@@ -19,7 +19,7 @@ MODEL_GROWTH = {
 
 
 class ForecastingScenarioEngine:
-    """Scenario simulator inspired by XGBoost, LSTM, and Prophet workflows."""
+    """Deterministic cash-flow presets. Model keys are retained for API compatibility."""
 
     def simulate(
         self,
@@ -35,6 +35,7 @@ class ForecastingScenarioEngine:
         base_expense = profile["monthly_outflow"]
         trend = profile.get("spending_trend", 0)
 
+        cumulative_cash = 0.0
         forecast = []
         for index in range(1, horizon + 1):
             inflation_lift = (1 + 0.065 + selected_scenario["expense_shock"]) ** (index / 12)
@@ -44,13 +45,14 @@ class ForecastingScenarioEngine:
             debt_drag = profile["loan_balance"] * selected_scenario["debt_shock"] * 0.02
             savings = income - expense - debt_drag
 
+            cumulative_cash += savings
             forecast.append(
                 {
                     "month": index,
                     "income": round(income, 2),
                     "expense": round(expense, 2),
                     "savings": round(savings, 2),
-                    "net_worth_proxy": round(max(0, savings) * index - debt_drag, 2),
+                    "net_worth_proxy": round(cumulative_cash, 2),
                 }
             )
 

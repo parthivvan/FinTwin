@@ -1,8 +1,23 @@
 # FinTwinAI
 
+Run the local expo with `npm run competition` and open http://127.0.0.1:4350/decision. The [competition walkthrough](docs/competition-demo.md) includes a synthetic statement, independent arithmetic and rehearsal instructions.
+
 **Your AI-powered financial twin.** Upload your monthly finances, ask questions about expenses, savings, loans, and life decisions — FinTwinAI builds a personalized digital twin and forecasts your financial trajectory with explainable AI.
 
 ---
+
+## Import Excel statements
+
+In **Records**, drop an `.xlsx` or `.xls` file onto the upload area. FinTwin combines transactions from all visible sheets with matching headers. Hide duplicate sheets before uploading. Review the transactions and monthly totals before saving.
+
+For protected statements, enter the file password once. While Records stays open, FinTwin sends the last successful password with subsequent uploads of the same file type. Choose **Forget password** or leave Records to clear it. A different password prompts you again.
+
+| Date | Description | Type | Amount |
+| --- | --- | --- | ---: |
+| 2025-05-01 | Salary | Credit | 50000 |
+| 2025-05-02 | Groceries | Debit | 1250.50 |
+
+You can also use separate **Debit** and **Credit** columns in place of **Type** and **Amount**. Use Excel date cells or dates like `2025-05-02` or `02/05/2025`. Rows without a recognized date or a nonzero amount are skipped. Formulas use values last saved by Excel. The default limit is 5,000 rows across visible sheets, including headers and blank rows.
 
 ## What it does
 
@@ -24,7 +39,7 @@ FinTwinAI is a **multi-agent financial coaching platform**. Instead of generic b
 - **Interactive forecasts** — Live charts with 6M / 12M / 24M / 36M projections
 - **Explainable insights** — Every prediction comes with a plain-English rationale
 - **AI fine-tuning pipeline** — Train a personalized model on your own data + FinGPT datasets
-- **Local-first** — Runs entirely on your machine; no third-party data sharing
+- **Local-first** — The competition launcher runs on loopback without hosted AI. Optional Groq narration requires FINTWIN_HOSTED_AI_OPT_IN=1 and a configured key; financial context may then be sent to Groq.
 - **Dark + light mode** — Built-in theme toggle
 
 ---
@@ -97,7 +112,7 @@ User →  React Frontend (Vite + Recharts)
 ![Vite](https://img.shields.io/badge/Vite-5.4-646CFF?logo=vite&logoColor=white)
 ![Recharts](https://img.shields.io/badge/Recharts-2.12-63B388?logo=github&logoColor=white)
 
-AI models: [FinGPT](https://github.com/Fireshine2019/FinGPT) datasets · Qwen2.5 · XGBoost · LSTM · Prophet
+AI models: [FinGPT](https://github.com/Fireshine2019/FinGPT) datasets · Qwen2.5 · Optional scikit-learn specialists. Legacy forecast presets are deterministic drift assumptions.
 
 ---
 

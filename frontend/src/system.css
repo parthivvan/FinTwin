@@ -1,0 +1,292 @@
+@import './tokens.css';
+html[data-theme] body,
+html[data-theme]
+  body
+  :where(button, input, select, textarea, h1, h2, h3, h4, p, .chat-studio-page, .lp-root, .page-container) {
+  font-family: var(--font-main) !important;
+}
+body
+  :is(
+    .font-mono,
+    .lp-stat-value,
+    .strip-val,
+    .kpi-value,
+    .summary-kpi-value,
+    .recharts-text,
+    .telemetry-value,
+    .price-value,
+    td:last-child,
+    code,
+    pre,
+    input[type='number'],
+    .decision-page dd
+  ) {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+}
+body :is(button, input, select, textarea, .badge, [class*='pill'], [class*='badge'], .status-tag) {
+  border-radius: var(--corner) !important;
+}
+body
+  :is(
+    .panel,
+    .lp-hero-card,
+    .lp-card,
+    .agent-card,
+    .scenario-preset-card,
+    .glass-modal,
+    .summary-kpi-card,
+    .bank-popup,
+    .statement-dropzone,
+    .decision-page section,
+    .decision-page details,
+    .lp-stat-tile
+  ) {
+  border-radius: var(--panel) !important;
+  box-shadow: var(--shadow) !important;
+  background: var(--bg-card);
+  border: var(--hair);
+}
+body :is(.bank-popup, .glass-modal, .drawer-panel, .recharts-default-tooltip) {
+  box-shadow: var(--float) !important;
+}
+body :focus-visible {
+  outline: var(--focus) !important;
+  outline-offset: var(--u);
+}
+body :is(.bank-header, .night, .twin-intro, .decision-head) :focus-visible {
+  outline-color: var(--accent) !important;
+}
+body :is(button, a, input, select, textarea) {
+  transition:
+    background-color var(--speed),
+    color var(--speed),
+    box-shadow var(--speed),
+    border-color var(--speed),
+    transform var(--speed);
+}
+body :is(input, textarea, select):not([type='range'], [type='checkbox'], [type='radio']) {
+  color: var(--text-primary);
+  background-color: var(--bg-card);
+  border-color: var(--border-strong);
+}
+body ::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+body :is(button:disabled, select:disabled) {
+  cursor: not-allowed;
+}
+body .main-content-outlet :is(.primary-button, .vibrant-btn-primary, .ft-primary, .lp-btn-primary) {
+  border: 0;
+  background: var(--accent);
+  color: var(--text-inverse);
+  font-weight: 700;
+  font-size: .965rem;
+  min-height: 51px;
+  padding: var(--sm) var(--l);
+  box-shadow: none;
+}
+body .main-content-outlet :is(.primary-button, .vibrant-btn-primary, .ft-primary, .lp-btn-primary):hover {
+  background: var(--accent-hover);
+  box-shadow: var(--lift);
+}
+body .app-shell *,
+body .app-shell *::before,
+body .app-shell *::after {
+  background-image: none !important;
+  animation-duration: var(--speed) !important;
+  animation-delay: 0s !important;
+  transition-duration: var(--speed) !important;
+}
+body .recharts-default-tooltip {
+  background: var(--bg-card) !important;
+  border: var(--hair) !important;
+  border-radius: var(--corner);
+  color: var(--text-primary);
+}
+body .recharts-cartesian-grid line {
+  stroke: var(--border);
+}
+body .recharts-text {
+  font-size: var(--tiny);
+}
+body .recharts-pie-sector path {
+  stroke: var(--bg-card);
+  stroke-width: 2;
+}
+
+body .bank-header,
+body .bank-rail,
+body .bank-bottom,
+body .bank-popup {
+  background: var(--bg-card);
+  color: var(--ink);
+  border-color: var(--border);
+}
+body .bank-header button {
+  color: var(--muted);
+}
+body .bank-header button:hover,
+body .bank-header button[aria-current] {
+  background: var(--soft);
+  color: var(--accent);
+}
+body .bank-header .wordmark {
+  color: var(--ink);
+  font-weight: 700;
+}
+body .wordmark span {
+  color: var(--accent);
+}
+body .bank-actions b,
+body .bank-header .bank-sign,
+body .intro-links .bank-sign {
+  background: var(--accent);
+  color: var(--on);
+  border-radius: var(--corner);
+}
+body .bank-header .bank-sign:hover,
+body .intro-links .bank-sign:hover {
+  background: var(--accent);
+  color: var(--on);
+}
+body .bank-rail button[aria-current] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+body .bank-popup small {
+  color: var(--muted);
+}
+body .bank-rail {
+  gap: var(--s);
+}
+.mode-label {
+  color: var(--muted);
+  font: 500 var(--tiny) var(--font-mono);
+  margin-right: var(--m);
+}
+.site-links {
+  display: flex;
+  justify-content: center;
+  gap: var(--l);
+  padding: var(--l);
+  font-size: var(--small);
+}
+.site-links a {
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: var(--u);
+}
+@media (max-width: 680px) {
+  .mode-label {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  body .bank-header .bank-sign {
+    padding: var(--s);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html body .app-shell *,
+  html body .app-shell *::before,
+  html body .app-shell *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Workspace and body-mounted dialogs use the same type and control scales. */
+html[data-theme] :is(.app-shell, .glass-modal, .glass-modal-dialog) :is(h1, h2, .page-title) {
+  font-family: var(--font-display) !important;
+  font-weight: var(--weight);
+  letter-spacing: -.04em;
+  line-height: 1.1;
+  color: var(--ink);
+}
+html[data-theme] .app-shell :is(h1, .page-title) {
+  font-size: var(--title);
+  line-height: 1.06;
+  letter-spacing: -.054em;
+}
+html[data-theme] :is(.app-shell, .glass-modal, .glass-modal-dialog) :is(h3, .panel-title) {
+  font: 700 1.24rem/1.24 var(--font-main);
+  letter-spacing: -.035em;
+}
+body :is(.app-shell, .glass-modal, .glass-modal-dialog) :is(button, .btn, [class*='badge'], [class*='pill']),
+body .ledger-start a, body .decision-head a {
+  border-radius: var(--btn) !important;
+}
+body :is(.app-shell, .glass-modal, .glass-modal-dialog) :is(select, input:not([type=range],[type=radio],[type=checkbox])) {
+  min-height: 41px;
+  border: var(--hair);
+  border-radius: var(--corner) !important;
+  background-color: var(--bg-card);
+  color: var(--ink);
+}
+body .app-shell select {
+  font-size: .89rem;
+  font-weight: 700;
+}
+body option {
+  background: var(--bg-card);
+  color: var(--ink);
+}
+body :is(.app-shell, .glass-modal, .glass-modal-dialog) :is(button, input, textarea, select):disabled {
+  opacity: .6;
+  cursor: not-allowed;
+}
+body :is(.app-shell, .glass-modal, .glass-modal-dialog) :is(.site-links a, .policy a, .forgot):hover {
+  color: var(--accent);
+}
+body :is(.app-shell, .glass-modal, .glass-modal-dialog) :is(.btn-primary, .bank-sign, .add-record-btn, .vibrant-btn-primary, .ft-primary, .primary-button, .btn-new-conversation, .new-chat-btn, .decision-head a, .ledger-start a:first-of-type):hover:not(:disabled) {
+  color: var(--on);
+  transform: translateY(-2px);
+  box-shadow: var(--lift);
+}
+body :is(.app-shell, .glass-modal, .glass-modal-dialog) button:active:not(:disabled) {
+  transform: scale(.98);
+}
+body .app-shell .recharts-default-tooltip {
+  box-shadow: var(--tooltip-shadow) !important;
+  padding: var(--sm) !important;
+}
+body .app-shell .recharts-tooltip-item {
+  color: var(--ink) !important;
+}
+body .bank-header .bank-actions b {
+  border-radius: 50%;
+}
+body .bank-header .bank-popup button.bank-sign {
+  color: var(--on);
+}
+body .bank-header .bank-rail {
+  border-right: var(--hair);
+}
+body .bank-header .bank-bottom {
+  border-top: var(--hair);
+}
+
+body :is(.page-fallback, .error-boundary) {
+  width: min(89%, var(--dialog));
+  margin: var(--xl) auto;
+  display: grid;
+  justify-items: start;
+  gap: var(--sm);
+  padding: var(--pad);
+  border-radius: var(--radius);
+  border: var(--hair);
+  background: var(--bg-card);
+  color: var(--muted);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+body .error-boundary button {
+  background: var(--accent);
+  color: var(--on);
+  padding: var(--sm) var(--l);
+  border-radius: var(--btn);
+  font-weight: 700;
+}
+body .error-boundary button:hover { box-shadow: var(--lift); }

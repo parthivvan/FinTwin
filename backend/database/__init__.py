@@ -1,5 +1,5 @@
 from database.connection import init_db, close_db, get_db, get_db_session, engine, AsyncSessionLocal
-from database.models import User, FinancialMonth, ChatMessage, Conversation, Base
+from database.models import User, FinancialMonth, ChatMessage, Conversation, CategoryFeedback, Base
 from database.crud import (
     create_user,
     get_user_by_email,
@@ -17,6 +17,8 @@ from database.crud import (
     update_conversation_title,
     delete_conversation,
     get_conversation_messages,
+    save_category_feedback,
+    get_user_category_feedbacks,
     hash_password,
     verify_password,
 )
@@ -32,6 +34,7 @@ __all__ = [
     "FinancialMonth",
     "ChatMessage",
     "Conversation",
+    "CategoryFeedback",
     "Base",
     "create_user",
     "get_user_by_email",
@@ -49,6 +52,8 @@ __all__ = [
     "update_conversation_title",
     "delete_conversation",
     "get_conversation_messages",
+    "save_category_feedback",
+    "get_user_category_feedbacks",
     "hash_password",
     "verify_password",
-]
+]

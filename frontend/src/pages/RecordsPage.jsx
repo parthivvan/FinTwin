@@ -1,4 +1,7 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import './RecordDialog.css';
+import { useState, useMemo, useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   Plus,
   Download,
@@ -9,7 +12,6 @@ import {
   Check,
   Calendar,
   ArrowUpDown,
-  Wallet,
   TrendingUp,
   TrendingDown,
   ShieldCheck,
@@ -22,10 +24,7 @@ import {
   EyeOff,
   AlertCircle,
   CheckCircle2,
-  FileText,
   Layers,
-  ArrowRight,
-  Filter,
   Tag,
   Receipt,
 } from 'lucide-react';
@@ -34,27 +33,31 @@ import {
   ingestStatementAPI,
   saveCategoryFeedbackAPI,
   saveFinancialMonthAPI,
+  commitStatement,
   deleteFinancialMonthAPI,
 } from '../api';
 
-const defaultMonth = {
-  month: new Date().toISOString().slice(0, 7),
-  activeIncome: '',
-  passiveIncome: '',
-  creditScore: '',
-  loansOutstanding: '',
-  emiMonthly: '',
-  miscellaneousCharges: '',
-  moneySpent: '',
+const defaultMonth = () => {
+  const now = new Date();
+  return {
+    month: now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'),
+    activeIncome: '',
+    passiveIncome: '',
+    creditScore: '',
+    loansOutstanding: '',
+    emiMonthly: '',
+    miscellaneousCharges: '',
+    moneySpent: '',
+  };
 };
 
 const CATEGORY_OPTIONS = [
-  { value: 'active_income', label: 'Active Income', color: '#10B981', type: 'credit' },
-  { value: 'passive_income', label: 'Passive Income', color: '#06B6D4', type: 'credit' },
-  { value: 'money_spent', label: 'Living Expense', color: '#F43F5E', type: 'debit' },
-  { value: 'emi_monthly', label: 'Loan EMI', color: '#F59E0B', type: 'debit' },
-  { value: 'miscellaneous_charges', label: 'Misc Charges', color: '#8B5CF6', type: 'debit' },
-  { value: 'investment', label: 'Investment / SIP', color: '#3B82F6', type: 'neutral' },
+  { value: 'active_income', label: 'Active Income', color: 'var(--success)', type: 'credit' },
+  { value: 'passive_income', label: 'Passive Income', color: 'var(--chart-blue)', type: 'credit' },
+  { value: 'money_spent', label: 'Living Expense', color: 'var(--danger)', type: 'debit' },
+  { value: 'emi_monthly', label: 'Loan payment', color: 'var(--warn)', type: 'debit' },
+  { value: 'miscellaneous_charges', label: 'Misc Charges', color: 'var(--text-secondary)', type: 'debit' },
+  { value: 'investment', label: 'Investment / SIP', color: 'var(--chart-blue)', type: 'neutral' },
 ];
 
 function toNumber(value) {
@@ -84,7 +87,9 @@ export default function RecordsPage({
   backendOnline,
   user,
 }) {
-  usePageTitle('Financial Ledger — FinTwinAI');
+  const signedIn = Boolean(user && !user.isDemo && localStorage.getItem('fintwinai:token') && localStorage.getItem('fintwinai:token') !== 'demo-token');
+  usePageTitle('Financial records - FinTwinAI');
+  const location = useLocation();
   // Manual add/edit modal state
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -97,8 +102,19 @@ export default function RecordsPage({
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const duplicateMonth = !editingId && months.some((row) => row.month === monthForm.month);
   const [uploadSuccess, setUploadSuccess] = useState(null);
   const fileInputRef = useRef(null);
+  const statementDropzoneRef = useRef(null);
+
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('upload') !== '1') return;
+    statementDropzoneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    statementDropzoneRef.current?.focus();
+  }, [location.search]);
 
   // Password Unlock Modal State
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -107,6 +123,18 @@ export default function RecordsPage({
   const [showPasswordText, setShowPasswordText] = useState(false);
   const [passwordBankHint, setPasswordBankHint] = useState('');
   const [passwordErrorMessage, setPasswordErrorMessage] = useState('');
+  const [unlockKey, setUnlockKey] = useState(null);
+  useEffect(() => {
+    setUnlockKey(null);
+    setShowPasswordModal(false);
+    setPendingFile(null);
+  }, [user?.id, user?.email]);
+  useEffect(() => {
+    if (!showPasswordModal) {
+      setStatementPassword('');
+      setShowPasswordText(false);
+    }
+  }, [showPasswordModal]);
 
   // Interactive Review Sheet State
   const [showReviewModal, setShowReviewModal] = useState(false);
@@ -123,8 +151,21 @@ export default function RecordsPage({
 
   // Keyboard accessibility
   useEffect(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    const trigger = document.activeElement;
+    const controls = () => Array.from(dialog?.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]') || []).filter(el => el.getClientRects().length);
+    const background = document.querySelectorAll('.main-app-shell > :is(header,main):not([inert])');
+    if (dialog) {
+      controls()[0]?.focus();
+      background.forEach(el => el.setAttribute('inert', ''));
+    }
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') {
+      if (dialog && e.key === 'Tab') {
+        const items = controls(), first = items[0], last = items.at(-1);
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+      }
+      if (e.key === 'Escape' && !savingRef.current) {
         if (drawerMonth) setDrawerMonth(null);
         else if (showReviewModal) setShowReviewModal(false);
         else if (showPasswordModal) setShowPasswordModal(false);
@@ -132,7 +173,13 @@ export default function RecordsPage({
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (dialog) {
+        background.forEach(el => el.removeAttribute('inert'));
+        trigger?.focus({ preventScroll: true });
+      }
+    };
   }, [drawerMonth, showReviewModal, showPasswordModal, showAddModal]);
 
   // Form calculations
@@ -162,11 +209,7 @@ export default function RecordsPage({
     return { avgIncome, avgOutflow, avgSavings, avgRate };
   }, [months]);
 
-  // Latest existing month for carrying forward credit score & loans
-  const latestRecordedMonth = useMemo(() => {
-    if (!months.length) return null;
-    return [...months].sort((a, b) => (a.month < b.month ? 1 : -1))[0];
-  }, [months]);
+
 
   // -------------------------------------------------------------
   // Ingestion Processing Logic
@@ -201,10 +244,9 @@ export default function RecordsPage({
     const txns = result.transactions || [];
     setReviewTransactions(txns);
 
-    // Prepare monthly review objects with conflict resolution options & loan defaults
-    const fallbackCredit = latestRecordedMonth ? latestRecordedMonth.creditScore : 750;
-    const fallbackLoans = latestRecordedMonth ? latestRecordedMonth.loansOutstanding : 1500000;
-
+    setSaveError('');
+    setReviewSearch('');
+    setReviewCatFilter('all');
     const initialMonths = (result.monthly_aggregates || []).map((m) => {
       const existing = months.find((em) => em.month === m.month);
       return {
@@ -212,8 +254,8 @@ export default function RecordsPage({
         existingRecord: existing || null,
         // Conflict strategy: 'overwrite' | 'add' | 'keep_existing'
         conflictStrategy: existing ? 'overwrite' : 'add',
-        creditScore: existing ? existing.creditScore : fallbackCredit,
-        loansOutstanding: existing ? existing.loansOutstanding : fallbackLoans,
+        creditScore: existing?.creditScore || '',
+        loansOutstanding: existing?.loansOutstanding ?? '',
       };
     });
 
@@ -223,14 +265,21 @@ export default function RecordsPage({
     setTimeout(() => setUploadSuccess(null), 6000);
   };
 
-  const handleFileUpload = async (file, password = null) => {
-    if (!file) return;
+  const statementType = (file) => file.name.split('.').pop().toLowerCase();
+  const handleFileUpload = async (file) => {
+    if (!file || isUploading) return;
     setIsUploading(true);
     setUploadError(null);
     setPendingFile(file);
 
     try {
-      const result = await ingestStatementAPI(file, password);
+      const cached = unlockKey?.type === statementType(file) ? unlockKey.password : null;
+      const result = await ingestStatementAPI(file, cached);
+      if (cached && result.status === 'invalid_password') {
+        setUnlockKey(null);
+        processIngestionResult({ ...result, status: 'password_required' });
+        return;
+      }
       processIngestionResult(result);
     } catch (err) {
       setUploadError(err.message || 'Error processing statement.');
@@ -259,16 +308,21 @@ export default function RecordsPage({
   const handleFileSelect = (e) => {
     if (e.target.files && e.target.files[0]) {
       handleFileUpload(e.target.files[0]);
+      e.target.value = '';
     }
   };
 
   const handleUnlockPassword = async (e) => {
     e.preventDefault();
-    if (!pendingFile) return;
+    if (!pendingFile || isUploading) return;
+    const password = e.currentTarget.elements.namedItem('statement-password-input').value;
     setIsUploading(true);
     setPasswordErrorMessage('');
     try {
-      const result = await ingestStatementAPI(pendingFile, statementPassword);
+      const result = await ingestStatementAPI(pendingFile, password);
+      if (result.status === 'success') {
+        setUnlockKey({ type: statementType(pendingFile), password });
+      }
       processIngestionResult(result);
     } catch (err) {
       setPasswordErrorMessage(err.message || 'Failed to decrypt statement.');
@@ -278,7 +332,7 @@ export default function RecordsPage({
   };
 
   // -------------------------------------------------------------
-  // Review Sheet Category Override & Aggregation Recalculation
+  // Review Sheet Choose category & Aggregation Recalculation
   // -------------------------------------------------------------
   const handleCategoryChange = (txnIndex, newCategory) => {
     setReviewTransactions((prevTxns) => {
@@ -346,86 +400,103 @@ export default function RecordsPage({
   // -------------------------------------------------------------
   // Commit Months to Digital Twin Ledger
   // -------------------------------------------------------------
-  const handleCommitReview = () => {
-    setMonths((currentMonths) => {
-      let merged = [...currentMonths];
+  const persist = async (request, message) => {
+    if (savingRef.current) return false;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError('');
+    try {
+      await request();
+      return true;
+    } catch (error) {
+      setSaveError(message + error.message);
+      return false;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
 
-      reviewMonths.forEach((rm) => {
-        const monthTxns = reviewTransactions.filter((t) => t.month === rm.month);
-        const existing = merged.find((m) => m.month === rm.month);
+  const selected = reviewMonths.filter((row) => row.conflictStrategy !== 'keep_existing');
+  const handleCommitReview = async () => {
+    if (!selected.length) {
+      setSaveError('No months selected for import.');
+      return;
+    }
+    if (selected.some((row) => (row.creditScore !== '' && (!Number.isInteger(Number(row.creditScore)) ||
+        Number(row.creditScore) < 300 || Number(row.creditScore) > 900)) || Number(row.loansOutstanding) < 0)) {
+      setSaveError('Enter a credit score from 300 to 900 or leave it blank. Loans cannot be negative.');
+      return;
+    }
+    let merged = [...months];
 
-        if (!existing) {
-          // New month record
-          merged.push({
-            id: `${rm.month}-${Date.now()}`,
-            month: rm.month,
-            activeIncome: rm.active_income,
-            passiveIncome: rm.passive_income,
-            moneySpent: rm.money_spent,
-            emiMonthly: rm.emi_monthly,
-            miscellaneousCharges: rm.miscellaneous_charges,
-            creditScore: toNumber(rm.creditScore),
-            loansOutstanding: toNumber(rm.loansOutstanding),
-            transactions: monthTxns,
-          });
-        } else {
-          // Overlapping month: apply chosen conflict resolution
-          if (rm.conflictStrategy === 'keep_existing') {
-            // Keep existing as is
-            return;
-          } else if (rm.conflictStrategy === 'add') {
-            // Additive merge
-            const combinedTxns = [...(existing.transactions || []), ...monthTxns];
-            merged = merged.map((m) =>
-              m.month === rm.month
-                ? {
-                    ...m,
-                    activeIncome: toNumber(m.activeIncome) + rm.active_income,
-                    passiveIncome: toNumber(m.passiveIncome) + rm.passive_income,
-                    moneySpent: toNumber(m.moneySpent) + rm.money_spent,
-                    emiMonthly: toNumber(m.emiMonthly) + rm.emi_monthly,
-                    miscellaneousCharges: toNumber(m.miscellaneousCharges) + rm.miscellaneous_charges,
-                    creditScore: toNumber(rm.creditScore) || m.creditScore,
-                    loansOutstanding: toNumber(rm.loansOutstanding) || m.loansOutstanding,
-                    transactions: combinedTxns,
-                  }
-                : m,
-            );
-          } else {
-            // Overwrite existing values with parsed bank statement
-            merged = merged.map((m) =>
-              m.month === rm.month
-                ? {
-                    ...m,
-                    activeIncome: rm.active_income,
-                    passiveIncome: rm.passive_income,
-                    moneySpent: rm.money_spent,
-                    emiMonthly: rm.emi_monthly,
-                    miscellaneousCharges: rm.miscellaneous_charges,
-                    creditScore: toNumber(rm.creditScore),
-                    loansOutstanding: toNumber(rm.loansOutstanding),
-                    transactions: monthTxns,
-                  }
-                : m,
-            );
-          }
-        }
-      });
+    reviewMonths.forEach((rm) => {
+      const monthTxns = reviewTransactions.filter((t) => t.month === rm.month);
+      const existing = merged.find((m) => m.month === rm.month);
 
-      // Dual-sync to backend database for logged-in users when online
-      if (backendOnline) {
-        reviewMonths.forEach((rm) => {
-          const committedMonth = merged.find((m) => m.month === rm.month);
-          if (committedMonth) {
-            saveFinancialMonthAPI(committedMonth).catch((err) =>
-              console.warn(`Could not sync month ${rm.month} to backend database:`, err),
-            );
-          }
+      if (!existing) {
+        // New month record
+        merged.push({
+          id: `${rm.month}-${Date.now()}`,
+          month: rm.month,
+          activeIncome: rm.active_income,
+          passiveIncome: rm.passive_income,
+          moneySpent: rm.money_spent,
+          emiMonthly: rm.emi_monthly,
+          miscellaneousCharges: rm.miscellaneous_charges,
+          creditScore: toNumber(rm.creditScore),
+          loansOutstanding: toNumber(rm.loansOutstanding),
+          transactions: monthTxns,
         });
+      } else {
+        // Overlapping month: apply chosen conflict resolution
+        if (rm.conflictStrategy === 'keep_existing') {
+          // Keep existing as is
+          return;
+        } else if (rm.conflictStrategy === 'add') {
+          // Additive merge
+          const combinedTxns = [...(existing.transactions || []), ...monthTxns];
+          merged = merged.map((m) =>
+            m.month === rm.month
+              ? {
+                  ...m,
+                  activeIncome: toNumber(m.activeIncome) + rm.active_income,
+                  passiveIncome: toNumber(m.passiveIncome) + rm.passive_income,
+                  moneySpent: toNumber(m.moneySpent) + rm.money_spent,
+                  emiMonthly: toNumber(m.emiMonthly) + rm.emi_monthly,
+                  miscellaneousCharges: toNumber(m.miscellaneousCharges) + rm.miscellaneous_charges,
+                  creditScore: toNumber(rm.creditScore) || m.creditScore,
+                  loansOutstanding: rm.loansOutstanding === '' ? m.loansOutstanding : toNumber(rm.loansOutstanding),
+                  transactions: combinedTxns,
+                }
+              : m,
+          );
+        } else {
+          // Overwrite existing values with parsed bank statement
+          merged = merged.map((m) =>
+            m.month === rm.month
+              ? {
+                  ...m,
+                  activeIncome: rm.active_income,
+                  passiveIncome: rm.passive_income,
+                  moneySpent: rm.money_spent,
+                  emiMonthly: rm.emi_monthly,
+                  miscellaneousCharges: rm.miscellaneous_charges,
+                  creditScore: toNumber(rm.creditScore),
+                  loansOutstanding: toNumber(rm.loansOutstanding),
+                  transactions: monthTxns,
+                }
+              : m,
+          );
+        }
       }
-
-      return merged.sort((a, b) => (a.month < b.month ? 1 : -1));
     });
+
+    if (signedIn && !await persist(
+      () => commitStatement(selected.map((row) => merged.find((m) => m.month === row.month))),
+      'Could not finish saving. Retry to sync the reviewed totals. '
+    )) return;
+    setMonths(merged.sort((a, b) => b.month.localeCompare(a.month)));
 
     setShowReviewModal(false);
     setUploadSuccess(`Successfully merged statement records into your Financial Twin ledger!`);
@@ -436,12 +507,14 @@ export default function RecordsPage({
   // Manual Add/Edit Handlers
   // -------------------------------------------------------------
   const handleOpenAdd = () => {
-    setMonthForm(defaultMonth);
+    setSaveError('');
+    setMonthForm(defaultMonth());
     setEditingId(null);
     setShowAddModal(true);
   };
 
   const handleOpenEdit = (record) => {
+    setSaveError('');
     setMonthForm({
       month: record.month,
       activeIncome: record.activeIncome,
@@ -456,9 +529,10 @@ export default function RecordsPage({
     setShowAddModal(true);
   };
 
-  const handleSaveMonth = (e) => {
+  const handleSaveMonth = async (e) => {
     e.preventDefault();
-    const existing = months.find((m) => m.id === editingId || m.month === monthForm.month);
+    if (duplicateMonth || savingRef.current) return;
+    const existing = months.find((m) => m.month === monthForm.month);
     const entry = {
       ...monthForm,
       activeIncome: toNumber(monthForm.activeIncome),
@@ -472,6 +546,7 @@ export default function RecordsPage({
       id: editingId || `${monthForm.month}-${Date.now()}`,
     };
 
+    if (signedIn && !await persist(() => saveFinancialMonthAPI(entry), 'Record was not saved. ')) return;
     setMonths((current) => {
       const filtered = current.filter(
         (item) => (editingId ? item.id !== editingId && item.month !== entry.month : item.month !== entry.month),
@@ -479,25 +554,18 @@ export default function RecordsPage({
       return [entry, ...filtered].sort((a, b) => (a.month < b.month ? 1 : -1));
     });
 
-    if (backendOnline) {
-      saveFinancialMonthAPI(entry).catch((err) =>
-        console.warn(`Could not save month ${entry.month} to backend:`, err),
-      );
-    }
-
-    setMonthForm(defaultMonth);
+    setMonthForm(defaultMonth());
     setEditingId(null);
     setShowAddModal(false);
   };
 
-  const handleDeleteMonth = (monthId, monthName) => {
+  const handleDeleteMonth = async (monthId, monthName) => {
     if (window.confirm(`Are you sure you want to remove the record for ${monthName}?`)) {
-      setMonths((current) => current.filter((m) => m.id !== monthId && m.month !== monthName));
-      if (backendOnline) {
-        deleteFinancialMonthAPI(monthName).catch((err) =>
-          console.warn(`Could not delete month ${monthName} from backend:`, err),
-        );
+      if (signedIn) {
+        try { await deleteFinancialMonthAPI(monthName); }
+        catch (error) { setUploadError('Record was not deleted. ' + error.message); return; }
       }
+      setMonths((current) => current.filter((m) => m.id !== monthId && m.month !== monthName));
     }
   };
 
@@ -525,8 +593,8 @@ export default function RecordsPage({
         m.emiMonthly,
         m.miscellaneousCharges,
         m.loansOutstanding,
-        m.creditScore,
-        inc - out,
+        m.creditScore || '',
+        Number((inc - out).toFixed(2)),
       ];
     });
 
@@ -539,6 +607,7 @@ export default function RecordsPage({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
   const handleExportDrawerCSV = () => {
@@ -562,6 +631,7 @@ export default function RecordsPage({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
   // Filter and sort records
@@ -610,24 +680,28 @@ export default function RecordsPage({
       {/* Header Banner */}
       <div className="page-header-banner animate-in" style={{ '--delay': '0ms' }}>
         <div className="header-eyebrow">
-          <FileSpreadsheet size={15} color="#FFD700" />
-          <span>Financial Data Ledger • Ground Truth</span>
+          <FileSpreadsheet size={15} color="var(--accent)" />
+          <span>Monthly records</span>
         </div>
         <div className="header-flex-row">
           <div>
-            <h1 className="page-title">Monthly Financial Records</h1>
+            <h1 className="page-title">Financial records</h1>
             <p className="page-subtitle">
-              Manage the ground-truth monthly ledger that fuels your digital twin profile, agent audits, and forecasting models.
+              {user?.isDemo ? 'These are example records. Use your own account for personal statements.' : 'Add one month by hand or upload a statement to update your forecasts.'}
             </p>
           </div>
           <div className="header-actions">
             <button
               type="button"
               className="primary-button add-record-btn"
-              onClick={handleOpenAdd}
+              onClick={event => {
+                // WebKit does not focus a button on pointer activation. Remember the dialog trigger.
+                event.currentTarget.focus({ preventScroll: true });
+                handleOpenAdd();
+              }}
             >
               <Plus size={16} />
-              <span>Manual Entry</span>
+              <span>Add a month</span>
             </button>
             {months.length > 0 && (
               <button
@@ -660,12 +734,12 @@ export default function RecordsPage({
 
       {/* Offline Backend Warning */}
       {backendOnline === false && (
-        <div className="statement-alert warning animate-in" style={{ marginBottom: '16px', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#F59E0B', display: 'flex', alignItems: 'flex-start', gap: '10px', padding: '12px 16px', borderRadius: '8px' }}>
-          <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+        <div className="statement-alert warning animate-in" style={{ marginBottom: 'var(--m)', background: 'var(--warn-soft)', border: '1px solid var(--warn-soft)', color: 'var(--warn)', display: 'flex', alignItems: 'flex-start', gap: 'var(--control-gap)', padding: 'var(--sm) var(--m)', borderRadius: 'var(--corner)' }}>
+          <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 'var(--micro)' }} />
           <div>
-            <strong>Backend Multi-Agent Engine is Offline (http://localhost:8000)</strong>
-            <p style={{ margin: '4px 0 0', fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
-              Real PDF statement parsing and decryption require the Python backend. Run <code style={{ background: 'rgba(0,0,0,0.12)', padding: '2px 6px', borderRadius: '4px' }}>uvicorn app:app --reload --port 8000</code> in the <code style={{ background: 'rgba(0,0,0,0.12)', padding: '2px 6px', borderRadius: '4px' }}>backend</code> directory to parse your bank statement.
+            <strong>Statement processing is offline</strong>
+            <p style={{ margin: 'var(--u) 0 0', fontSize: 'var(--small)', color: 'var(--text-secondary)' }}>
+              Add a month manually, or retry the upload when the service reconnects.
             </p>
           </div>
         </div>
@@ -675,7 +749,15 @@ export default function RecordsPage({
           Statement Ingestion Dropzone Card
           ───────────────────────────────────────────────────────────── */}
       <div className="statement-dropzone-wrapper animate-in" style={{ '--delay': '60ms' }}>
+        {unlockKey && (
+          <button type="button" className="secondary-button" onClick={() => setUnlockKey(null)}>
+            Forget {unlockKey.type.toUpperCase()} password
+          </button>
+        )}
         <div
+          ref={statementDropzoneRef}
+          role="button" aria-label="Upload statement" tabIndex={0}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click(); } }}
           className={`statement-dropzone ${isDragging ? 'dragging' : ''} ${isUploading ? 'uploading' : ''}`}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
@@ -686,7 +768,7 @@ export default function RecordsPage({
             type="file"
             ref={fileInputRef}
             style={{ display: 'none' }}
-            accept=".pdf,.csv,.txt"
+            accept=".pdf,.csv,.txt,.xlsx,.xls"
             onChange={handleFileSelect}
           />
 
@@ -701,11 +783,18 @@ export default function RecordsPage({
           <div className="dropzone-content">
             <h3 className="dropzone-title">
               {isUploading
-                ? 'Parsing & Categorizing Statement...'
-                : 'Upload Bank Statement (PDF) or UPI Export (CSV)'}
+                ? 'Reading and sorting transactions…'
+                : 'Upload a statement (PDF, CSV or Excel)'}
             </h3>
-            <p className="dropzone-subtitle">
-              Drag and drop your file here, or click to browse. Password-protected PDFs are decrypted in-memory.
+            <p className="dropzone-subtitle">Choose a file or drop it here.</p>
+          </div>
+
+        </div>
+        <details className="upload-help">
+          <summary>Bank examples and Excel columns</summary>
+            <p className="file-guide">
+              For Excel (.xlsx or .xls), include Date, Description
+              and either Amount with Type or separate Debit and Credit columns on each transaction sheet.
             </p>
 
             <div className="dropzone-badges">
@@ -718,57 +807,55 @@ export default function RecordsPage({
               <span className="drop-badge">Google Pay</span>
               <span className="drop-badge">Paytm</span>
             </div>
-          </div>
-
-        </div>
+        </details>
       </div>
 
       {/* Aggregate Stats Bar */}
       {months.length > 0 && (
         <div className="summary-cards-grid animate-in" style={{ '--delay': '120ms' }}>
-          <div className="summary-kpi-card" style={{ '--card-accent': '#38BDF8', '--card-glow': 'rgba(56, 189, 248, 0.15)' }}>
+          <div className="summary-kpi-card" style={{ '--card-accent': 'var(--chart-blue)', '--card-glow': 'var(--accent-soft)' }}>
             <div className="card-top">
               <div className="card-icon-wrap">
                 <Calendar size={18} />
               </div>
               <span className="card-label">Tracked History</span>
             </div>
-            <div className="card-value">{months.length} Months</div>
-            <div className="card-sub">Recorded Ground-Truth</div>
+            <div className="card-value">{months.length} {months.length === 1 ? 'Month' : 'Months'}</div>
+            <div className="card-sub">Months you entered or imported</div>
           </div>
 
-          <div className="summary-kpi-card" style={{ '--card-accent': '#34D399', '--card-glow': 'rgba(52, 211, 153, 0.15)' }}>
+          <div className="summary-kpi-card" style={{ '--card-accent': 'var(--success)', '--card-glow': 'var(--success-soft)' }}>
             <div className="card-top">
               <div className="card-icon-wrap">
                 <TrendingUp size={18} />
               </div>
-              <span className="card-label">Avg Monthly Inflow</span>
+              <span className="card-label">Average money received</span>
             </div>
             <div className="card-value">{currency(stats.avgIncome)}</div>
-            <div className="card-sub">Active + Passive</div>
+            <div className="card-sub">Salary and other income</div>
           </div>
 
-          <div className="summary-kpi-card" style={{ '--card-accent': '#FB7185', '--card-glow': 'rgba(251, 113, 133, 0.15)' }}>
+          <div className="summary-kpi-card" style={{ '--card-accent': 'var(--danger)', '--card-glow': 'var(--warn-soft)' }}>
             <div className="card-top">
               <div className="card-icon-wrap">
                 <TrendingDown size={18} />
               </div>
-              <span className="card-label">Avg Monthly Outflow</span>
+              <span className="card-label">Average money spent</span>
             </div>
             <div className="card-value">{currency(stats.avgOutflow)}</div>
-            <div className="card-sub">Living + EMI + Misc</div>
+            <div className="card-sub">Living costs, loans and fees</div>
           </div>
 
-          <div className="summary-kpi-card" style={{ '--card-accent': '#FF0000', '--card-glow': 'rgba(255, 0, 0, 0.15)' }}>
+          <div className="summary-kpi-card" style={{ '--card-accent': 'var(--danger)', '--card-glow': 'var(--danger-soft)' }}>
             <div className="card-top">
               <div className="card-icon-wrap">
                 <Landmark size={18} />
               </div>
-              <span className="card-label">Avg Net Surplus</span>
+              <span className="card-label">{stats.avgSavings < 0 ? 'Average shortfall' : 'Average money left'}</span>
             </div>
-            <div className="card-value">{currency(stats.avgSavings)}</div>
+            <div className="card-value">{currency(Math.abs(stats.avgSavings))}</div>
             <div className={`card-trend-badge ${stats.avgRate >= 20 ? 'positive' : 'neutral'}`}>
-              <span>{stats.avgRate.toFixed(1)}% savings rate</span>
+              <span>{stats.avgIncome > 0 ? stats.avgRate.toFixed(1) + '% savings rate' : 'Savings rate unavailable'}</span>
             </div>
           </div>
         </div>
@@ -777,27 +864,27 @@ export default function RecordsPage({
       {/* ─────────────────────────────────────────────────────────────
           Password Unlock Modal Dialog
           ───────────────────────────────────────────────────────────── */}
-      {showPasswordModal && (
+      {showPasswordModal && createPortal(
         <div className="modal-backdrop" onClick={() => setShowPasswordModal(false)}>
           <div
             className="glass-modal-dialog password-modal-dialog"
             onClick={(e) => e.stopPropagation()}
-            role="dialog"
+            role="dialog" aria-label="Unlock statement"
             aria-modal="true"
           >
             <div className="glass-modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--control-gap)' }}>
                 <div className="lock-icon-aura">
-                  <Lock size={18} color="#34D399" />
+                  <Lock size={18} color="var(--success)" />
                 </div>
                 <div>
                   <h2 className="panel-title">Unlock Bank Statement</h2>
-                  <p className="panel-subtitle">This statement PDF is password-protected by your bank.</p>
+                  <p className="panel-subtitle">This file requires a password to open.</p>
                 </div>
               </div>
               <button
                 type="button"
-                className="glass-modal-close-btn"
+                className="glass-modal-close-btn" aria-label="Close dialog"
                 onClick={() => setShowPasswordModal(false)}
                 title="Close modal (Esc)"
               >
@@ -807,23 +894,24 @@ export default function RecordsPage({
 
             <form onSubmit={handleUnlockPassword} className="glass-modal-body">
               <div className="password-hint-box">
-                <ShieldCheck size={16} color="#38BDF8" style={{ flexShrink: 0, marginTop: '2px' }} />
+                <ShieldCheck size={16} color="var(--chart-blue)" style={{ flexShrink: 0, marginTop: 'var(--micro)' }} />
                 <div>
-                  <strong>Bank Detected: {passwordBankHint || 'Indian Bank PDF'}</strong>
-                  <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                    Passwords are decrypted strictly in memory and are never saved to disk or transmitted to external servers.
+                  <strong>{passwordBankHint || 'Protected statement'}</strong>
+                  <p style={{ margin: 'var(--u) 0 0 0', fontSize: 'var(--small)', color: 'var(--text-secondary)' }}>
+                    FinTwin sends the password to its server to unlock this file. While Records is open,
+                    it remembers the password in memory for uploads of the same file type.
                   </p>
                 </div>
               </div>
 
               {passwordErrorMessage && (
-                <div className="statement-alert error" style={{ margin: '12px 0 0 0' }}>
+                <div className="statement-alert error" style={{ margin: 'var(--sm) 0 0 0' }}>
                   <AlertCircle size={16} />
                   <span>{passwordErrorMessage}</span>
                 </div>
               )}
 
-              <div className="form-group" style={{ marginTop: '16px' }}>
+              <div className="form-group" style={{ marginTop: 'var(--m)' }}>
                 <label className="input-label" htmlFor="statement-password-input">
                   Statement Password
                 </label>
@@ -832,9 +920,15 @@ export default function RecordsPage({
                     id="statement-password-input"
                     type={showPasswordText ? 'text' : 'password'}
                     className="modal-input"
-                    placeholder="Enter password (e.g. DOB DDMMYYYY, PAN, or Customer ID)"
+                    placeholder="Enter the file password"
+                    autoComplete="off"
                     value={statementPassword}
-                    onChange={(e) => setStatementPassword(e.target.value)}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    onChange={(e) => {
+                      setStatementPassword(e.target.value);
+                      setPasswordErrorMessage('');
+                    }}
                     required
                     autoFocus
                   />
@@ -849,7 +943,7 @@ export default function RecordsPage({
                 </div>
               </div>
 
-              <div className="modal-actions-row" style={{ marginTop: '24px' }}>
+              <div className="modal-actions-row" style={{ marginTop: 'var(--l)' }}>
                 <button
                   type="button"
                   className="secondary-button"
@@ -860,7 +954,7 @@ export default function RecordsPage({
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={!statementPassword.trim() || isUploading}
+                  disabled={isUploading}
                 >
                   <Unlock size={15} />
                   <span>{isUploading ? 'Decrypting...' : 'Unlock & Parse'}</span>
@@ -868,23 +962,24 @@ export default function RecordsPage({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.querySelector('.main-app-shell') ?? document.body
       )}
 
       {/* ─────────────────────────────────────────────────────────────
           Interactive Review & Verification Sheet Modal
           ───────────────────────────────────────────────────────────── */}
-      {showReviewModal && (
-        <div className="modal-backdrop review-sheet-backdrop" onClick={() => setShowReviewModal(false)}>
+      {showReviewModal && createPortal(
+        <div className="modal-backdrop review-sheet-backdrop" onClick={() => !savingRef.current && setShowReviewModal(false)}>
           <div
             className="glass-modal-dialog review-sheet-dialog"
             onClick={(e) => e.stopPropagation()}
-            role="dialog"
+            role="dialog" aria-label="Review imported transactions"
             aria-modal="true"
           >
             <div className="glass-modal-header">
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s)', flexWrap: 'wrap' }}>
                   <span className="review-bank-badge">
                     {ingestData?.bank_detected || 'Bank Statement'}
                   </span>
@@ -907,17 +1002,17 @@ export default function RecordsPage({
                     </span>
                   )}
                 </div>
-                <h2 className="panel-title" style={{ marginTop: '6px' }}>
-                  Review Statement & Calibrate Ledger
+                <h2 className="panel-title" style={{ marginTop: 'var(--compact)' }}>
+                  Check your statement
                 </h2>
                 <p className="panel-subtitle">
-                  Verify detected monthly subtotals, resolve overlapping months, and review auto-categorized transactions before committing to your twin ledger.
+                  Check the totals and categories. If a month already exists, choose which amounts to keep.
                 </p>
               </div>
               <button
                 type="button"
-                className="glass-modal-close-btn"
-                onClick={() => setShowReviewModal(false)}
+                className="glass-modal-close-btn" aria-label="Close dialog"
+                onClick={() => !savingRef.current && setShowReviewModal(false)}
                 title="Close review (Esc)"
               >
                 <X size={18} />
@@ -927,8 +1022,8 @@ export default function RecordsPage({
             <div className="review-sheet-body">
               {/* Monthly Subtotals & Conflict Strategy Section */}
               <div className="review-section-title">
-                <Layers size={16} color="#38BDF8" />
-                <span>Detected Monthly Cycles ({reviewMonths.length})</span>
+                <Layers size={16} color="var(--chart-blue)" />
+                <span>Months found ({reviewMonths.length})</span>
               </div>
 
               <div className="review-months-grid">
@@ -937,7 +1032,7 @@ export default function RecordsPage({
                     <div className="review-month-header">
                       <div>
                         <span className="month-badge">{formatMonthLabel(rm.month)}</span>
-                        <span className="month-raw" style={{ marginLeft: '6px' }}>{rm.month}</span>
+                        <span className="month-raw" style={{ marginLeft: 'var(--compact)' }}>{rm.month}</span>
                       </div>
                       <span className="review-txn-badge">{rm.transaction_count} txns</span>
                     </div>
@@ -945,18 +1040,18 @@ export default function RecordsPage({
                     <div className="review-month-stats">
                       <div className="rm-stat">
                         <span className="rm-label">Income</span>
-                        <span className="rm-val in">+{currency(rm.total_income)}</span>
+                        <span className="rm-val in">{rm.total_income > 0 ? '+' : ''}{currency(rm.total_income)}</span>
                       </div>
                       <div className="rm-stat">
                         <span className="rm-label">Living Spent</span>
-                        <span className="rm-val out">-{currency(rm.money_spent)}</span>
+                        <span className="rm-val out">{currency(-rm.money_spent || 0)}</span>
                       </div>
                       <div className="rm-stat">
-                        <span className="rm-label">EMI / Loans</span>
-                        <span className="rm-val emi">-{currency(rm.emi_monthly)}</span>
+                        <span className="rm-label">Loan payments</span>
+                        <span className="rm-val emi">{currency(-rm.emi_monthly || 0)}</span>
                       </div>
                       <div className="rm-stat">
-                        <span className="rm-label">Net Surplus</span>
+                        <span className="rm-label">Money left</span>
                         <span className={`rm-val ${rm.net_savings >= 0 ? 'pos' : 'neg'}`}>
                           {currency(rm.net_savings)}
                         </span>
@@ -967,7 +1062,7 @@ export default function RecordsPage({
                     {rm.existingRecord && (
                       <div className="conflict-box">
                         <div className="conflict-header">
-                          <AlertCircle size={13} color="#F59E0B" />
+                          <AlertCircle size={13} color="var(--warn)" />
                           <span>Record exists for {rm.month}</span>
                         </div>
                         <div className="conflict-selector">
@@ -1011,10 +1106,11 @@ export default function RecordsPage({
                     {/* Editable Credit Score & Loan Balance Inputs */}
                     <div className="review-month-inputs">
                       <div className="rm-input-wrap">
-                        <label>Credit Score</label>
+                        <label htmlFor={'review-credit-' + idx}>Credit Score</label>
                         <input
                           type="number"
                           className="rm-mini-input"
+                          id={'review-credit-' + idx}
                           value={rm.creditScore}
                           onChange={(e) => {
                             const updated = [...reviewMonths];
@@ -1026,10 +1122,12 @@ export default function RecordsPage({
                         />
                       </div>
                       <div className="rm-input-wrap">
-                        <label>Outstanding Loans (₹)</label>
+                        <label htmlFor={'review-loans-' + idx}>Outstanding Loans (₹)</label>
                         <input
                           type="number"
                           className="rm-mini-input"
+                          id={'review-loans-' + idx}
+                          step="0.01"
                           value={rm.loansOutstanding}
                           onChange={(e) => {
                             const updated = [...reviewMonths];
@@ -1045,10 +1143,10 @@ export default function RecordsPage({
               </div>
 
               {/* Granular Transactions Table Section */}
-              <div className="review-section-title" style={{ marginTop: '24px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Tag size={16} color="#A78BFA" />
-                  <span>Itemized Transactions & Category Overrides</span>
+              <div className="review-section-title" style={{ marginTop: 'var(--l)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s)' }}>
+                  <Tag size={16} color="var(--chart-blue)" />
+                  <span>Check transaction categories</span>
                 </div>
 
                 <div className="review-table-filters">
@@ -1090,14 +1188,14 @@ export default function RecordsPage({
                   <thead>
                     <tr>
                       <th style={{ width: '110px' }}>Date</th>
-                      <th>Narration / Merchant</th>
+                      <th>Description</th>
                       <th style={{ width: '90px' }}>Type</th>
                       <th style={{ width: '130px', textAlign: 'right' }}>Amount</th>
                       <th style={{ width: '220px' }}>Category Override</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredReviewTxns.map((t, originalIndex) => {
+                    {filteredReviewTxns.map((t) => {
                       const actualIdx = reviewTransactions.indexOf(t);
                       return (
                         <tr key={`${t.date}-${t.narration}-${actualIdx}`}>
@@ -1119,6 +1217,7 @@ export default function RecordsPage({
                           <td>
                             <select
                               className="rt-cat-select"
+                              aria-label={`Category for ${t.narration} on ${t.date}`}
                               value={t.category || 'money_spent'}
                               onChange={(e) => handleCategoryChange(actualIdx, e.target.value)}
                             >
@@ -1138,40 +1237,43 @@ export default function RecordsPage({
             </div>
 
             <div className="glass-modal-footer review-sheet-footer">
+              {saveError && <p role="alert">{saveError}</p>}
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => setShowReviewModal(false)}
+                onClick={() => !savingRef.current && setShowReviewModal(false)}
               >
                 Discard / Cancel
               </button>
               <button
                 type="button"
                 className="primary-button commit-btn"
+                disabled={saving || !selected.length}
                 onClick={handleCommitReview}
               >
                 <Check size={16} />
-                <span>Commit {reviewMonths.length} Month{reviewMonths.length > 1 ? 's' : ''} to Twin Ledger</span>
+                <span>Commit {selected.length} Month{selected.length !== 1 ? 's' : ''} to records</span>
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.querySelector('.main-app-shell') ?? document.body
       )}
 
       {/* ─────────────────────────────────────────────────────────────
           "View Transactions" Slide-Out Drawer
           ───────────────────────────────────────────────────────────── */}
-      {drawerMonth && (
+      {drawerMonth && createPortal(
         <div className="modal-backdrop drawer-backdrop" onClick={() => setDrawerMonth(null)}>
           <div
             className="transaction-drawer-dialog"
             onClick={(e) => e.stopPropagation()}
-            role="dialog"
+            role="dialog" aria-label="Monthly transactions"
             aria-modal="true"
           >
             <div className="drawer-header">
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s)' }}>
                   <span className="month-badge">{formatMonthLabel(drawerMonth.month)}</span>
                   <span className="drawer-count-pill">
                     {drawerMonth.transactions?.length || 0} Transactions
@@ -1180,7 +1282,7 @@ export default function RecordsPage({
                     <button
                       type="button"
                       className="sample-pill-btn"
-                      style={{ padding: '3px 10px', fontSize: '0.72rem' }}
+                      style={{ padding: 'var(--micro) var(--control-gap)', fontSize: 'var(--tiny)' }}
                       onClick={handleExportDrawerCSV}
                       title="Export transactions to CSV"
                     >
@@ -1189,13 +1291,13 @@ export default function RecordsPage({
                     </button>
                   )}
                 </div>
-                <h3 className="drawer-title" style={{ marginTop: '6px' }}>
-                  Itemized Monthly Ledger
+                <h3 className="drawer-title" style={{ marginTop: 'var(--compact)' }}>
+                  Transactions this month
                 </h3>
               </div>
               <button
                 type="button"
-                className="glass-modal-close-btn"
+                className="glass-modal-close-btn" aria-label="Close dialog"
                 onClick={() => setDrawerMonth(null)}
                 title="Close drawer (Esc)"
               >
@@ -1256,7 +1358,7 @@ export default function RecordsPage({
                         <div className="drawer-txn-left">
                           <div
                             className="cat-indicator"
-                            style={{ backgroundColor: catInfo?.color || '#38BDF8' }}
+                            style={{ backgroundColor: catInfo?.color || 'var(--chart-blue)' }}
                           />
                           <div>
                             <div className="drawer-txn-narration">{t.narration}</div>
@@ -1289,8 +1391,8 @@ export default function RecordsPage({
                 <strong>{currency(drawerMonth.moneySpent)}</strong>
               </div>
               <div className="drawer-footer-stat">
-                <span>Surplus</span>
-                <strong style={{ color: '#34D399' }}>
+                <span>Money left</span>
+                <strong style={{ color: 'var(--success)' }}>
                   {currency(
                     toNumber(drawerMonth.activeIncome) +
                       toNumber(drawerMonth.passiveIncome) -
@@ -1302,33 +1404,34 @@ export default function RecordsPage({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.querySelector('.main-app-shell') ?? document.body
       )}
 
       {/* ─────────────────────────────────────────────────────────────
           Floating Glass Modal for Add/Edit Record
           ───────────────────────────────────────────────────────────── */}
-      {showAddModal && (
-        <div className="modal-backdrop" onClick={() => setShowAddModal(false)}>
+      {showAddModal && createPortal(
+        <div className="modal-backdrop" onClick={() => !savingRef.current && setShowAddModal(false)}>
           <div
             className="glass-modal-dialog"
             onClick={(e) => e.stopPropagation()}
-            role="dialog"
+            role="dialog" aria-label="Monthly record"
             aria-modal="true"
           >
             <div className="glass-modal-header">
               <div>
                 <h2 className="panel-title">
-                  {editingId ? 'Update Monthly Record' : 'Manual Monthly Record'}
+                  {editingId ? 'Edit monthly record' : 'Add a month'}
                 </h2>
                 <p className="panel-subtitle">
-                  Enter cash inflows, debt obligations, and expenditures for this cycle.
+                  Enter amounts in rupees. The summary updates as you type.
                 </p>
               </div>
               <button
                 type="button"
-                className="glass-modal-close-btn"
-                onClick={() => setShowAddModal(false)}
+                className="glass-modal-close-btn" aria-label="Close dialog"
+                onClick={() => !savingRef.current && setShowAddModal(false)}
                 title="Close modal (Esc)"
               >
                 <X size={18} />
@@ -1343,45 +1446,49 @@ export default function RecordsPage({
                   <div className="preview-stat-val text-income">{currency(formIncome)}</div>
                 </div>
                 <div>
-                  <div className="preview-stat-label">Total Outflow</div>
+                  <div className="preview-stat-label">Money spent</div>
                   <div className="preview-stat-val text-outflow">{currency(formOutflow)}</div>
                 </div>
                 <div>
-                  <div className="preview-stat-label">Projected Surplus</div>
+                  <div className="preview-stat-label">Money left</div>
                   <div className={`preview-stat-val ${formSavings >= 0 ? 'text-income' : 'text-danger'}`}>
                     {currency(formSavings)}
                   </div>
                 </div>
                 <div>
                   <div className="preview-stat-label">Savings Rate</div>
-                  <div className="preview-stat-val text-brand">{formSavingsRate}%</div>
+                  <div className="preview-stat-val text-brand">{formIncome > 0 ? formSavingsRate + '%' : 'Unavailable'}</div>
                 </div>
               </div>
 
               <form id="record-form" onSubmit={handleSaveMonth} className="modal-form-grid">
+                <h3 className="full-width">Month and income</h3>
+                <p className="full-width">Use totals for just this month. Count each cost once. Enter loan payments separately from living costs. The balance is what you still owe.</p>
                 <div className="form-group full-width">
                   <label className="input-label" htmlFor="month-picker">
-                    Billing Cycle Month (YYYY-MM)
+                    Month
                   </label>
                   <div className="input-with-icon">
-                    <Calendar size={16} className="input-icon" />
+
                     <input
-                      id="month-picker"
+                      id="month-picker" pattern="[0-9]{4}-(0[1-9]|1[0-2])" readOnly={Boolean(editingId)}
                       type="month"
                       required
                       className="modal-input"
                       value={monthForm.month}
+                      aria-invalid={duplicateMonth}
                       onChange={(e) => setMonthForm({ ...monthForm, month: e.target.value })}
                     />
+                    {duplicateMonth && <p role="alert">This month already exists. Edit the existing record.</p>}
                   </div>
                 </div>
 
                 <div className="form-group">
                   <label className="input-label" htmlFor="active-income">
-                    Active Income (₹)
+                    Earned income (₹)
                   </label>
                   <input
-                    id="active-income"
+                    id="active-income" step="0.01"
                     type="number"
                     min="0"
                     placeholder="e.g. 95000"
@@ -1389,15 +1496,15 @@ export default function RecordsPage({
                     value={monthForm.activeIncome}
                     onChange={(e) => setMonthForm({ ...monthForm, activeIncome: e.target.value })}
                   />
-                  <span className="input-helper">Primary salary or consulting revenues</span>
+                  <span className="input-helper">Salary or consulting income</span>
                 </div>
 
                 <div className="form-group">
                   <label className="input-label" htmlFor="passive-income">
-                    Passive Income (₹)
+                    Passive income (₹)
                   </label>
                   <input
-                    id="passive-income"
+                    id="passive-income" step="0.01"
                     type="number"
                     min="0"
                     placeholder="e.g. 12000"
@@ -1408,12 +1515,13 @@ export default function RecordsPage({
                   <span className="input-helper">Dividends, interest & rental yields</span>
                 </div>
 
+                <h3 className="full-width">Spending and payments</h3>
                 <div className="form-group">
                   <label className="input-label" htmlFor="money-spent">
-                    Living Expenses (₹)
+                    Living expenses (₹)
                   </label>
                   <input
-                    id="money-spent"
+                    id="money-spent" step="0.01"
                     type="number"
                     min="0"
                     placeholder="e.g. 32000"
@@ -1426,10 +1534,10 @@ export default function RecordsPage({
 
                 <div className="form-group">
                   <label className="input-label" htmlFor="emi-monthly">
-                    Monthly EMI Payments (₹)
+                    Loan payments (₹)
                   </label>
                   <input
-                    id="emi-monthly"
+                    id="emi-monthly" step="0.01"
                     type="number"
                     min="0"
                     placeholder="e.g. 28000"
@@ -1442,10 +1550,10 @@ export default function RecordsPage({
 
                 <div className="form-group">
                   <label className="input-label" htmlFor="misc-charges">
-                    Miscellaneous Charges (₹)
+                    Fees and other charges (₹)
                   </label>
                   <input
-                    id="misc-charges"
+                    id="misc-charges" step="0.01"
                     type="number"
                     min="0"
                     placeholder="e.g. 5000"
@@ -1458,12 +1566,13 @@ export default function RecordsPage({
                   <span className="input-helper">Bank fees, one-off penalties & repairs</span>
                 </div>
 
+                <h3 className="full-width">Debt and credit</h3>
                 <div className="form-group">
                   <label className="input-label" htmlFor="loans-outstanding">
-                    Total Loans Outstanding (₹)
+                    Outstanding loans (₹)
                   </label>
                   <input
-                    id="loans-outstanding"
+                    id="loans-outstanding" step="0.01"
                     type="number"
                     min="0"
                     placeholder="e.g. 1800000"
@@ -1473,12 +1582,12 @@ export default function RecordsPage({
                       setMonthForm({ ...monthForm, loansOutstanding: e.target.value })
                     }
                   />
-                  <span className="input-helper">Total remaining debt liability</span>
+                  <span className="input-helper">Principal still owed</span>
                 </div>
 
                 <div className="form-group full-width">
                   <label className="input-label" htmlFor="credit-score">
-                    CIBIL / Credit Score (300 - 900)
+                    Credit score (300 to 900)
                   </label>
                   <div className="credit-score-slider-wrap">
                     <input
@@ -1487,27 +1596,13 @@ export default function RecordsPage({
                       min="300"
                       max="900"
                       step="1"
-                      className="modal-range"
-                      value={monthForm.creditScore || 750}
+                      className="modal-range" aria-valuetext={monthForm.creditScore ? String(monthForm.creditScore) : "Not entered"}
+                      value={monthForm.creditScore || 300}
                       onChange={(e) => setMonthForm({ ...monthForm, creditScore: e.target.value })}
                     />
                     <div className="credit-score-readout">
-                      <span className="score-value">{monthForm.creditScore || 750}</span>
-                      <span
-                        className={`score-tier ${
-                          (monthForm.creditScore || 750) >= 750
-                            ? 'tier-prime'
-                            : (monthForm.creditScore || 750) >= 650
-                            ? 'tier-good'
-                            : 'tier-fair'
-                        }`}
-                      >
-                        {(monthForm.creditScore || 750) >= 750
-                          ? 'Prime'
-                          : (monthForm.creditScore || 750) >= 650
-                          ? 'Good'
-                          : 'Fair'}
-                      </span>
+                      <output htmlFor="credit-score" className="score-value">{monthForm.creditScore || 'Not entered'}</output>
+                      {Boolean(monthForm.creditScore) && <button type="button" className="score-clear" onClick={() => setMonthForm({...monthForm, creditScore: ''})}>Clear</button>}
                     </div>
                   </div>
                 </div>
@@ -1515,20 +1610,22 @@ export default function RecordsPage({
             </div>
 
             <div className="glass-modal-footer">
+              {saveError && <p role="alert">{saveError}</p>}
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => setShowAddModal(false)}
+                onClick={() => !savingRef.current && setShowAddModal(false)}
               >
                 Cancel
               </button>
-              <button type="submit" form="record-form" className="primary-button">
+              <button type="submit" form="record-form" disabled={saving || duplicateMonth} className="primary-button">
                 <Check size={16} />
-                <span>{editingId ? 'Update Ledger' : 'Commit to Ledger'}</span>
+                <span>{editingId ? 'Save changes' : 'Save month'}</span>
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.querySelector('.main-app-shell') ?? document.body
       )}
 
       {/* ─────────────────────────────────────────────────────────────
@@ -1540,8 +1637,8 @@ export default function RecordsPage({
             <Search size={16} className="search-icon" />
             <input
               type="text"
-              className="ledger-search-input"
-              placeholder="Filter by month (e.g. 2024-04)..."
+              className="ledger-search-input" aria-label="Filter records by month"
+              placeholder="Find a month (2024-04)"
               value={filterQuery}
               onChange={(e) => setFilterQuery(e.target.value)}
             />
@@ -1549,7 +1646,7 @@ export default function RecordsPage({
 
           <div className="ledger-summary-stats">
             <span>
-              Total Records: <strong>{months.length}</strong>
+              Months: <strong>{months.length}</strong>
             </span>
           </div>
         </div>
@@ -1562,8 +1659,8 @@ export default function RecordsPage({
             <h3>No Monthly Records Found</h3>
             <p>
               {filterQuery
-                ? 'No months match your search criteria.'
-                : 'Upload a bank statement PDF or a UPI CSV to begin.'}
+                ? 'No matching month. Clear the search to see all records.'
+                : 'Choose Add a month above to enter your totals. A statement is optional.'}
             </p>
             {!filterQuery && (
               <button type="button" className="primary-button" onClick={() => fileInputRef.current?.click()}>
@@ -1574,28 +1671,20 @@ export default function RecordsPage({
           </div>
         ) : (
           <div className="ledger-table-container">
-            <div className="table-scroll-hint mobile-only">
-              <span>← Swipe horizontally to view all metrics & actions →</span>
-            </div>
             <table className="ledger-table">
               <thead>
                 <tr>
-                  <th onClick={() => { setSortField('month'); setSortAsc(!sortAsc); }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                  <th aria-sort={sortAsc ? 'ascending' : 'descending'}>
+                    <button type="button" onClick={() => { setSortField('month'); setSortAsc(!sortAsc); }}>
                       <span>Month</span>
                       <ArrowUpDown size={12} />
-                    </div>
+                    </button>
                   </th>
-                  <th>Active In</th>
-                  <th>Passive In</th>
-                  <th>Total Income</th>
-                  <th>Living Spent</th>
-                  <th>Monthly EMI</th>
-                  <th>Misc</th>
-                  <th>Net Surplus</th>
-                  <th>Loan Balance</th>
-                  <th>Credit Score</th>
-                  <th>Txns</th>
+                  <th>Money received</th>
+                  <th>Money spent</th>
+                  <th>Money left</th>
+                  <th>Breakdown</th>
+                  <th>Transactions</th>
                   <th style={{ textAlign: 'center' }}>Actions</th>
                 </tr>
               </thead>
@@ -1613,26 +1702,25 @@ export default function RecordsPage({
                     <tr key={m.id || m.month}>
                       <td className="month-col">
                         <span className="month-badge">{formatMonthLabel(m.month)}</span>
-                        <span className="month-raw">{m.month}</span>
                       </td>
-                      <td>{currency(m.activeIncome)}</td>
-                      <td>{currency(m.passiveIncome)}</td>
-                      <td className="highlight-income">{currency(income)}</td>
-                      <td>{currency(m.moneySpent)}</td>
-                      <td>{currency(m.emiMonthly)}</td>
-                      <td>{currency(m.miscellaneousCharges)}</td>
-                      <td className={`surplus-col ${surplus >= 0 ? 'pos' : 'neg'}`}>
+                      <td data-label="Money received" className="highlight-income">{currency(income)}</td>
+                      <td data-label="Money spent">{currency(outflow)}</td>
+                      <td data-label={surplus < 0 ? 'Spent over income' : 'Money left'} className={`surplus-col ${surplus >= 0 ? 'pos' : 'neg'}`}>
                         {currency(surplus)}
                       </td>
-                      <td className="debt-col">{currency(m.loansOutstanding)}</td>
                       <td>
-                        <span
-                          className={`credit-pill ${
-                            m.creditScore >= 750 ? 'prime' : m.creditScore >= 650 ? 'good' : 'fair'
-                          }`}
-                        >
-                          {m.creditScore}
-                        </span>
+                        <details className="month-detail">
+                          <summary>Details</summary>
+                          <dl>
+                            <dt>Earned income</dt><dd>{currency(m.activeIncome)}</dd>
+                            <dt>Other income</dt><dd>{currency(m.passiveIncome)}</dd>
+                            <dt>Living costs</dt><dd>{currency(m.moneySpent)}</dd>
+                            <dt>Loan payments</dt><dd>{currency(m.emiMonthly)}</dd>
+                            <dt>Other charges</dt><dd>{currency(m.miscellaneousCharges)}</dd>
+                            <dt>Still owed</dt><dd>{currency(m.loansOutstanding)}</dd>
+                            <dt>Credit score</dt><dd>{m.creditScore || 'Not entered'}</dd>
+                          </dl>
+                        </details>
                       </td>
                       <td>
                         <button
@@ -1646,18 +1734,18 @@ export default function RecordsPage({
                           title={txnCount > 0 ? 'View itemized transactions' : 'No transactions stored'}
                         >
                           <Receipt size={12} />
-                          <span>{txnCount > 0 ? `${txnCount} txns` : '0 txns'}</span>
+                          <span>{txnCount} {txnCount === 1 ? 'transaction' : 'transactions'}</span>
                         </button>
                       </td>
                       <td className="actions-col" style={{ textAlign: 'center' }}>
-                        <div style={{ display: 'inline-flex', gap: '6px' }}>
+                        <div style={{ display: 'inline-flex', gap: 'var(--compact)' }}>
                           <button
                             type="button"
                             className="edit-row-btn"
                             onClick={() => handleOpenEdit(m)}
                             title="Edit this record"
                           >
-                            <Edit3 size={13} />
+                            <Edit3 size={15} /> Edit
                           </button>
                           <button
                             type="button"
@@ -1665,7 +1753,7 @@ export default function RecordsPage({
                             onClick={() => handleDeleteMonth(m.id, m.month)}
                             title="Delete month record"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={15} /> Delete
                           </button>
                         </div>
                       </td>

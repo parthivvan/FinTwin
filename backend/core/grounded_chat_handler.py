@@ -53,9 +53,21 @@ def build_grounded_response(
         for item in baseline_forecast
     ]
 
-    # 2. Deterministic evaluation by scenario
-    if _match_keywords(q_lower, ["house", "home", "flat", "75l", "75 lakh", "mortgage"]):
-        aff = compute_affordability(profile, principal=7500000.0, annual_interest_rate=0.085, tenure_years=20)
+    import re
+    car = bool(re.search(r"\b(car|vehicle|auto)\b", q_lower))
+    house = bool(re.search(r"\b(house|home|flat|mortgage)\b", q_lower))
+    amounts = re.findall(r"(?:₹|rs\.?\s*|inr\s*)\s*([\d,]+(?:\.\d+)?)\s*(crore|lakh|lac|l\b)?|([\d,]+(?:\.\d+)?)\s*(crore|lakh|lac|l\b)", q_lower)
+    if (car or house) and (len(amounts) != 1 or (car and house)):
+        return dict(answer="Open Decision Lab to confirm the purchase price, down payment, loan terms and separate house goal.",
+                    verdict="Confirm purchase assumptions", verdict_tone="warn", key_figures=[], assumptions=[],
+                    confidence=None, math_steps=[], viz_payload=None, disclaimer="Illustrative planning estimate.")
+    principal = None
+    if amounts:
+        number, unit, bare, suffix = amounts[0]
+        scale = {"crore":10000000, "lakh":100000, "lac":100000, "l":100000}.get(unit or suffix, 1)
+        principal = float((number or bare).replace(",", "")) * scale
+    if house:
+        aff = compute_affordability(profile, principal=principal, annual_interest_rate=0.085, tenure_years=20)
         scenario_forecast = forecasting_engine.simulate(
             profile=profile, months=months, model="xgboost", scenario="home", horizon=24
         )
@@ -80,7 +92,6 @@ def build_grounded_response(
             "Tenure: 20 Years (240 Monthly Installments)",
             "Prudent DTI Ceiling: 45% of Gross Income",
         ]
-        confidence = 0.94
         verdict = aff["verdict"]
         verdict_tone = aff["verdict_tone"]
         math_steps = aff["math_steps"]
@@ -88,7 +99,7 @@ def build_grounded_response(
             "metric": "savings",
             "horizon": 24,
             "scenario": "home",
-            "scenario_label": "Home Acquisition (₹75L)",
+            "scenario_label": f"Home loan (₹{principal:,.0f})",
             "baseline": baseline_series,
             "series": scenario_series,
         }
@@ -98,13 +109,13 @@ def build_grounded_response(
             else "This severely compresses your monthly buffer into a deficit."
         )
         default_narrative = (
-            f"{verdict}: Financing a ₹75L home requires an estimated EMI of ₹{aff['estimated_emi']:,.0f}/month. "
+            f"{verdict}: Financing a ₹{principal:,.0f} home requires an estimated EMI of ₹{aff['estimated_emi']:,.0f}/month. "
             f"This raises your Debt-to-Income (DTI) from {aff['current_dti_pct']}% to {aff['projected_dti_pct']}%. "
             f"{surplus_msg}"
         )
 
-    elif _match_keywords(q_lower, ["car", "vehicle", "auto", "8l", "8 lakh"]):
-        aff = compute_affordability(profile, principal=800000.0, annual_interest_rate=0.09, tenure_years=5)
+    elif car:
+        aff = compute_affordability(profile, principal=principal, annual_interest_rate=0.09, tenure_years=5)
         scenario_forecast = forecasting_engine.simulate(
             profile=profile, months=months, model="xgboost", scenario="vehicle", horizon=12
         )
@@ -129,7 +140,6 @@ def build_grounded_response(
             "Tenure: 5 Years (60 Monthly Installments)",
             "Downpayment assumed from existing liquid savings",
         ]
-        confidence = 0.95
         verdict = aff["verdict"]
         verdict_tone = aff["verdict_tone"]
         math_steps = aff["math_steps"]
@@ -137,12 +147,12 @@ def build_grounded_response(
             "metric": "expense",
             "horizon": 12,
             "scenario": "vehicle",
-            "scenario_label": "Car Loan Impact (₹8L)",
+            "scenario_label": f"Car loan (₹{principal:,.0f})",
             "baseline": baseline_series,
             "series": scenario_series,
         }
         default_narrative = (
-            f"{verdict}: An ₹8L car loan incurs ₹{aff['estimated_emi']:,.0f}/month for 5 years. "
+            f"{verdict}: A ₹{principal:,.0f} car loan incurs ₹{aff['estimated_emi']:,.0f}/month for 5 years. "
             f"Your DTI shifts from {aff['current_dti_pct']}% to {aff['projected_dti_pct']}%. "
             f"Post-obligation surplus stands at ₹{aff['projected_surplus']:,.0f}/month."
         )
@@ -174,7 +184,6 @@ def build_grounded_response(
             "Stress Inflation: 8.0% sustained across 12 months",
             "Income Growth: Conservatively dampened to 1.5% under stagflation",
         ]
-        confidence = 0.91
         verdict = "Manageable with 6% Outflow Discipline"
         verdict_tone = "warn"
         math_steps = inf["math_steps"]
@@ -205,7 +214,6 @@ def build_grounded_response(
             "Based on verified statements in statement ledger",
             "Net Surplus = Active + Passive Incomes − (Spent + EMI + Misc Charges)",
         ]
-        confidence = 0.98
         if cf["is_deficit"]:
             verdict = "Cashflow Deficit Detected"
             verdict_tone = "alert"
@@ -255,7 +263,6 @@ def build_grounded_response(
             "Baseline inflation pegged at 6.5% p.a.",
             "Historical spending trend incorporated",
         ]
-        confidence = 0.93
         verdict = "Stable Twin Baseline"
         verdict_tone = "good" if cf["monthly_surplus"] >= 0 else "alert"
         math_steps = [
@@ -277,7 +284,7 @@ def build_grounded_response(
             f"yielding a monthly surplus of ₹{cf['monthly_surplus']:,.0f}."
         )
 
-    answer_text = raw_answer if (raw_answer and len(raw_answer.strip()) > 20) else default_narrative
+    answer_text = default_narrative
 
     return {
         "answer": ensure_inr(answer_text),
@@ -285,7 +292,7 @@ def build_grounded_response(
         "verdict_tone": verdict_tone,
         "key_figures": key_figures,
         "assumptions": assumptions,
-        "confidence": confidence,
+        "confidence": None,
         "math_steps": math_steps,
         "viz_payload": viz_payload,
         "disclaimer": "Estimates, not financial advice.",

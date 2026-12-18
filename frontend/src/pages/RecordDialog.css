@@ -1,0 +1,126 @@
+html:has(.modal-backdrop) {overflow:hidden}
+body .modal-backdrop {
+  background:var(--scrim);
+  padding:var(--m);
+  overscroll-behavior:contain;
+}
+body .modal-backdrop.drawer-backdrop {padding:0}
+body .modal-backdrop .glass-modal-dialog {
+  max-height:calc(100dvh - var(--xl));
+  border:var(--hair);
+  border-radius:var(--panel)!important;
+  box-shadow:var(--float)!important;
+  background:var(--bg-card);
+  color:var(--text-primary);
+  overflow:hidden;
+}
+body .glass-modal-dialog:has(#record-form) {max-width:var(--dialog)}
+body .modal-backdrop .glass-modal-header,body .modal-backdrop .glass-modal-footer {
+  flex:none;
+  display:flex;
+  align-items:center;
+  padding:var(--m) var(--pad);
+  gap:var(--sm);
+}
+body .modal-backdrop .glass-modal-header {justify-content:space-between;border-bottom:var(--hair)}
+body .modal-backdrop .glass-modal-footer {justify-content:flex-end;border-top:var(--hair);background:var(--bg-card)}
+body .modal-backdrop :is(.glass-modal-body,.review-sheet-body) {
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:var(--pad);
+}
+body .modal-backdrop .glass-modal-close-btn {
+  flex:none;
+  height:var(--control-height);
+  width:var(--control-height);
+  background:var(--bg-subtle);
+  color:var(--text-primary);
+}
+body .modal-backdrop .modal-live-preview-banner {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  background:var(--soft);
+  gap:var(--m);
+  padding:var(--m);
+  text-align:left;
+  border:none;
+  border-radius:var(--corner);
+}
+body .modal-live-preview-banner .preview-stat-label {color:var(--muted);font-size:var(--tiny)}
+body .modal-live-preview-banner .preview-stat-val {font:500 var(--base) var(--font-mono);color:var(--ink)!important;overflow-wrap:anywhere}
+body .modal-live-preview-banner .preview-stat-val.text-income {color:var(--accent)!important}
+body .modal-backdrop .modal-form-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--m) var(--ml)}
+body .modal-form-grid .full-width {grid-column:1/-1}
+body .modal-form-grid .form-group {display:grid;gap:var(--u);align-content:start;min-width:0}
+body .modal-form-grid .input-label {font-size:var(--small);color:var(--text-primary);font-weight:600}
+body .modal-form-grid .input-helper {font-size:var(--small);color:var(--text-secondary);line-height:1.4}
+body .modal-form-grid .modal-input {padding:var(--s) var(--sm);min-height:var(--control-height);font:400 var(--base) var(--font-mono);width:100%;min-width:0}
+body .modal-backdrop :is(.primary-button,.secondary-button){display:inline-flex;align-items:center;justify-content:center;gap:var(--s);min-height:var(--control-height);padding:var(--s) var(--m);font-weight:600;border:var(--hair);background:var(--bg-card);color:var(--text-primary)}
+body .modal-backdrop .primary-button {background:var(--accent);color:var(--text-inverse);border-color:transparent}
+body .modal-backdrop .primary-button:hover {background:var(--accent-hover)}
+body .modal-backdrop :is(.secondary-button,.glass-modal-close-btn):hover {background:var(--accent-soft)}
+@media(max-width:600px){
+ body .modal-backdrop{padding:0}
+ body .modal-backdrop .glass-modal-dialog {max-height:100dvh;border-radius:0!important;width:100%}
+ body .modal-backdrop :is(.glass-modal-header,.glass-modal-body,.glass-modal-footer){padding:var(--m)}
+ body .modal-backdrop .glass-modal-footer {padding-bottom:calc(var(--m) + env(safe-area-inset-bottom))}
+ body .modal-backdrop .modal-live-preview-banner {grid-template-columns:repeat(2,minmax(0,1fr))}
+ body .modal-backdrop .modal-form-grid {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-height:530px){
+ body .modal-backdrop .panel-subtitle{display:none}
+ body .modal-backdrop :is(.glass-modal-header,.glass-modal-footer){padding-block:var(--u)}
+}
+
+body .credit-score-slider-wrap,body .credit-score-readout {display:flex;align-items:center;gap:var(--m)}
+body .credit-score-readout {font:500 var(--small) var(--font-mono);white-space:nowrap}
+body .score-clear {padding:var(--s);font:500 var(--small) var(--font-main);color:var(--accent);background:var(--accent-soft);border:0}
+body .modal-form-grid .modal-range {min-width:0;flex:1;min-height:var(--control-height)}
+
+.glass-modal-dialog [role=alert] {
+  color: var(--danger);
+  font-size: var(--small);
+  overflow-wrap: anywhere;
+}
+.glass-modal-dialog .glass-modal-footer:has([role=alert]) {
+  flex-wrap: wrap;
+}
+.glass-modal-footer [role=alert] {
+  flex: 1 0 100%;
+  max-height: 20dvh;
+  overflow: auto;
+}
+
+body .review-sheet-dialog .commit-btn {
+  min-width: 0;
+  white-space: normal;
+}
+body .review-sheet-dialog .commit-btn svg {
+  flex: none;
+}
+@media (max-width: 600px) {
+  body .review-sheet-dialog .glass-modal-header {
+    align-items: flex-start;
+  }
+  body .review-sheet-dialog .review-sheet-footer {
+    gap: var(--s);
+  }
+  body .review-sheet-dialog .review-sheet-footer button {
+    padding-inline: var(--s);
+  }
+}
+@media (max-height: 530px), (max-width: 600px) {
+  body .review-sheet-dialog .glass-modal-header {
+    max-height: 28dvh;
+    overflow: auto;
+  }
+}
+body .review-sheet-dialog :is(.rm-input-wrap, .review-month-card, .rm-stat) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+body .review-sheet-dialog .review-month-stats,
+body .review-sheet-dialog .review-month-inputs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}

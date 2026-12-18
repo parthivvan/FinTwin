@@ -81,7 +81,9 @@ def setup_test_db():
 
 
 @pytest.fixture
-async def async_client() -> AsyncGenerator[AsyncClient, None]:
+async def async_client(monkeypatch) -> AsyncGenerator[AsyncClient, None]:
+    # The same test accounts are reused. Count uploads only within each test.
+    monkeypatch.setattr("api.financial._upload_rate_tracker", {})
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client

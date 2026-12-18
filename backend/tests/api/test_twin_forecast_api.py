@@ -47,12 +47,12 @@ async def test_datasets_summary(async_client: AsyncClient):
     assert "datasets" in data
 
 
-async def test_twin_profile_endpoint(async_client: AsyncClient, sample_months_payload: list):
+async def test_twin_profile_endpoint(user_a: dict, async_client: AsyncClient, sample_months_payload: list):
     resp = await async_client.post("/twin/profile", json={
         "months": sample_months_payload,
         "question": "Evaluate overall resilience",
         "max_rounds": 3,
-    })
+    }, headers=user_a["headers"])
     assert resp.status_code == 200
     data = resp.json()
     assert "profile" in data
@@ -63,12 +63,12 @@ async def test_twin_profile_endpoint(async_client: AsyncClient, sample_months_pa
     assert "₹" in data["final_answer"]
 
 
-async def test_agents_collaborate_endpoint(async_client: AsyncClient, sample_months_payload: list):
+async def test_agents_collaborate_endpoint(user_a: dict, async_client: AsyncClient, sample_months_payload: list):
     resp = await async_client.post("/agents/collaborate", json={
         "months": sample_months_payload,
         "question": "Can I afford an 8L car?",
         "max_rounds": 3,
-    })
+    }, headers=user_a["headers"])
     assert resp.status_code == 200
     data = resp.json()
     assert "agents" in data
@@ -77,13 +77,13 @@ async def test_agents_collaborate_endpoint(async_client: AsyncClient, sample_mon
     assert "collaboration_log" in data
 
 
-async def test_forecast_scenario_endpoint(async_client: AsyncClient, sample_months_payload: list):
+async def test_forecast_scenario_endpoint(user_a: dict, async_client: AsyncClient, sample_months_payload: list):
     resp = await async_client.post("/forecast/scenario", json={
         "months": sample_months_payload,
         "model": "xgboost",
         "scenario": "inflation",
         "horizon": 12,
-    })
+    }, headers=user_a["headers"])
     assert resp.status_code == 200
     data = resp.json()
     assert "profile" in data
@@ -92,22 +92,17 @@ async def test_forecast_scenario_endpoint(async_client: AsyncClient, sample_mont
     assert "explainability" in data
 
 
-async def test_forecast_scenario_invalid_model(async_client: AsyncClient, sample_months_payload: list):
+async def test_forecast_scenario_invalid_model(user_a: dict, async_client: AsyncClient, sample_months_payload: list):
     resp = await async_client.post("/forecast/scenario", json={
         "months": sample_months_payload,
         "model": "super_fancy_nonexistent_model",
         "scenario": "baseline",
-    })
+    }, headers=user_a["headers"])
     assert resp.status_code == 422
 
 
 async def test_personalization_export_endpoint(async_client: AsyncClient, sample_months_payload: list):
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        resp = await async_client.post("/training/personalization-export", json={
-            "months": sample_months_payload,
-            "output_dir": tmp_dir,
-        })
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["status"] == "ok"
-        assert os.path.exists(data["output_path"])
+    resp = await async_client.post("/training/personalization-export", json={
+        "months": sample_months_payload,
+    })
+    assert resp.status_code == 404

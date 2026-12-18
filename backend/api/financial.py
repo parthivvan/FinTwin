@@ -6,16 +6,29 @@ import uuid
 import json
 from datetime import datetime
 
-from database import get_db_session, add_financial_month, get_financial_months, delete_financial_month
+import time
+import io
+from pypdf import PdfReader
+from config import settings
+from database import (
+    get_db_session,
+    add_financial_month,
+    get_financial_months,
+    delete_financial_month,
+    save_category_feedback,
+    get_user_category_feedbacks,
+)
 from auth.jwt import get_current_user, get_current_user_optional
 from database.models import User, FinancialMonth
 from services.bank_statement_parser import bank_statement_parser
 
 router = APIRouter(prefix="/financial", tags=["financial"])
 
+_upload_rate_tracker: Dict[uuid.UUID, List[float]] = {}
+
 
 class FinancialMonthCreate(BaseModel):
-    month: str = Field(..., pattern=r"^\d{4}-\d{2}$")
+    month: str = Field(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     active_income: float = Field(default=0, ge=0)
     passive_income: float = Field(default=0, ge=0)
     credit_score: int = Field(default=0, ge=0, le=900)
@@ -78,7 +91,21 @@ async def create_or_update_month(
     db: AsyncSession = Depends(get_db_session)
 ):
     month = await add_financial_month(db, current_user.id, month_data.model_dump())
-    return FinancialMonthResponse.from_orm(month)
+    response = FinancialMonthResponse.from_orm(month)
+    await db.commit()
+    return response
+
+
+@router.post("/months/batch")
+async def commit_statement(months: List[FinancialMonthCreate],
+                           current_user: User = Depends(get_current_user),
+                           db: AsyncSession = Depends(get_db_session)):
+    if len(months) > 600 or len({m.month for m in months}) != len(months):
+        raise HTTPException(422, "Use at most 600 distinct ledger months")
+    for month in sorted(months, key=lambda m: m.month):
+        await add_financial_month(db, current_user.id, month.model_dump())
+    await db.commit()
+    return {"saved": len(months)}
 
 
 @router.get("/months", response_model=List[FinancialMonthResponse])
@@ -109,17 +136,118 @@ async def delete_month(
 async def ingest_statement(
     file: UploadFile = File(...),
     password: Optional[str] = Form(None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
 ):
-    """Parses, decrypts, categorizes, and aggregates Indian Bank Statement PDF or UPI CSV."""
+    """Parse and categorize PDF, CSV or Excel statements for review."""
+    # 1. Rate limiting
+    now = time.time()
+    user_timestamps = _upload_rate_tracker.get(current_user.id, [])
+    user_timestamps = [t for t in user_timestamps if now - t < 60.0]
+    if len(user_timestamps) >= settings.upload_rate_limit_per_minute:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Upload rate limit exceeded. Maximum {settings.upload_rate_limit_per_minute} uploads per minute.",
+        )
+    user_timestamps.append(now)
+    _upload_rate_tracker[current_user.id] = user_timestamps
+
+    # 2. File empty check
     file_bytes = await file.read()
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
+    # 3. File size limit
+    if len(file_bytes) > settings.max_upload_size_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds maximum allowed size of {settings.max_upload_size_bytes} bytes.",
+        )
+
+    # 4. Extension & signature verification
+    filename = file.filename or "statement.pdf"
+    lower_fname = filename.lower()
+    is_pdf = lower_fname.endswith(".pdf")
+    is_csv = lower_fname.endswith(".csv") or lower_fname.endswith(".txt")
+
+    if not (is_pdf or is_csv or lower_fname.endswith((".xlsx", ".xls"))):
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file extension. Upload .pdf, .csv, .txt, .xlsx or .xls.",
+        )
+
+    if is_pdf:
+        if not file_bytes.startswith(b"%PDF-"):
+            raise HTTPException(status_code=400, detail="File signature does not match PDF format.")
+        try:
+            pdf_reader = PdfReader(io.BytesIO(file_bytes))
+            if not pdf_reader.is_encrypted:
+                page_count = len(pdf_reader.pages)
+                if page_count > settings.max_upload_pdf_pages:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"PDF exceeds maximum page limit of {settings.max_upload_pdf_pages} pages (found {page_count}).",
+                    )
+            else:
+                if password:
+                    pdf_reader.decrypt(password)
+                    try:
+                        page_count = len(pdf_reader.pages)
+                        if page_count > settings.max_upload_pdf_pages:
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"PDF exceeds maximum page limit of {settings.max_upload_pdf_pages} pages (found {page_count}).",
+                            )
+                    except HTTPException:
+                        raise
+                    except Exception:
+                        pass
+        except HTTPException:
+            raise
+        except Exception as e:
+            if b"/Encrypt" not in file_bytes:
+                raise HTTPException(status_code=400, detail=f"Invalid or corrupted PDF file: {e}")
+
+    elif is_csv:
+        if b"\x00" in file_bytes:
+            raise HTTPException(status_code=400, detail="Invalid CSV text file: contains null bytes or binary characters.")
+        try:
+            text_content = file_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            try:
+                text_content = file_bytes.decode("latin-1")
+            except Exception:
+                raise HTTPException(status_code=400, detail="Cannot decode CSV file as text.")
+        rows = [r for r in text_content.splitlines() if r.strip()]
+        if len(rows) > settings.max_upload_csv_rows:
+            raise HTTPException(
+                status_code=400,
+                detail=f"CSV exceeds maximum row limit of {settings.max_upload_csv_rows} rows (found {len(rows)}).",
+            )
+
+    # 5. Load user category feedback rules
+    user_feedbacks = await get_user_category_feedbacks(db, current_user.id)
+    user_adaptive_rules = {}
+    for fb in user_feedbacks:
+        user_adaptive_rules[fb.merchant_pattern.strip().upper()] = {
+            "category": fb.category,
+            "subcategory": fb.subcategory,
+            "confidence": 0.99,
+            "method": "user_feedback",
+        }
+
+    # 6. Parse and aggregate
     result = await bank_statement_parser.ingest_file(
         file_bytes=file_bytes,
-        filename=file.filename or "statement.pdf",
+        filename=filename,
         password=password,
+        user_adaptive_rules=user_adaptive_rules,
     )
+    if result.get("status") == "error":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=result.get("message", "Failed to parse uploaded statement."),
+        )
     return result
 
 
@@ -145,12 +273,28 @@ class CategoryFeedbackRequest(BaseModel):
 
 
 @router.post("/categorize/feedback")
-async def record_category_feedback(payload: CategoryFeedbackRequest):
-    """Registers user category correction into adaptive rules memory."""
-    from services.categorizer import categorizer
-    result = categorizer.record_user_feedback(
+async def record_category_feedback(
+    payload: CategoryFeedbackRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Registers user category correction into user-scoped database table."""
+    fb = await save_category_feedback(
+        db=db,
+        user_id=current_user.id,
         merchant_pattern=payload.merchant,
         category=payload.category,
         subcategory=payload.subcategory,
     )
-    return result
+    return {
+        "status": "success",
+        "pattern": fb.merchant_pattern,
+        "category": fb.category,
+        "subcategory": fb.subcategory,
+        "rule": {
+            "category": fb.category,
+            "subcategory": fb.subcategory,
+            "confidence": 0.99,
+            "method": "adaptive_user_rule",
+        },
+    }

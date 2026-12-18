@@ -1,3 +1,5 @@
+import { render, screen } from '@testing-library/react';
+import { MonthlyValues } from './ChatPage';
 import { describe, it, expect } from 'vitest';
 import { currency } from './lib/format';
 import {
@@ -289,23 +291,11 @@ wealth = 15000 * 12 * 10
     expect(renderInlineSpans(42)).toBe(42);
   });
 
-  it('prevents mobile drawer from being hidden by collapsed class when mobile-open is active', () => {
-    // Helper function reproducing the ChatPage sidebar class resolution
-    const resolveSidebarClass = (hideLeft, mobileDrawer) => {
-      return `chat-history-sidebar panel ${
-        hideLeft && mobileDrawer !== 'left' ? 'collapsed' : ''
-      } ${mobileDrawer === 'left' ? 'mobile-open' : ''}`.trim();
-    };
-
-    // When closed on mobile
-    const closedClass = resolveSidebarClass(true, null);
-    expect(closedClass).toContain('collapsed');
-    expect(closedClass).not.toContain('mobile-open');
-
-    // When opened on mobile
-    const openedClass = resolveSidebarClass(true, 'left');
-    expect(openedClass).toContain('mobile-open');
-    expect(openedClass).not.toContain('collapsed'); // Crucial: NOT collapsed so display:none is prevented!
+  it('provides a text equivalent for charts without turning unknown values into zero', () => {
+    render(<MonthlyValues rows={[{ month: 'M1', amount: 0 }, { month: 'M2', amount: null }]} metric="amount" label="Savings" />);
+    expect(screen.getByText('Monthly amounts')).toBeInTheDocument();
+    expect(screen.getByText('M2')).toBeInTheDocument();
+    expect(screen.getAllByText(/0/)).toHaveLength(1);
   });
 
   it('persists and retrieves thumbs up/down chat feedback in localStorage', () => {

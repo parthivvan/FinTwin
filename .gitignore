@@ -13,6 +13,7 @@ Desktop.ini
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+diff*.txt
 pnpm-debug.log*
 
 # Environment / secrets
@@ -89,3 +90,7 @@ backend/artifacts/hf-cache/
 *.gz
 *.7z
 *.rar
+
+.competition-data/
+competition-evidence/
+competition-*.log

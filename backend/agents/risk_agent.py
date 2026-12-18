@@ -35,7 +35,7 @@ Financial Data:
 - Debt service ratio (EMI/income): {profile.get('debt_service_ratio', 0):.2%}
 - Credit score: {profile.get('credit_score', 0):.0f}
 - Loan balance: ₹{profile.get('loan_balance', 0):,.2f}
-- Emergency buffer (months): {profile.get('emergency_buffer_months', 0):.1f}
+- Emergency buffer (months): {profile.get('emergency_buffer_months') if profile.get('emergency_buffer_months') is not None else 'unknown'}
 - Months tracked: {profile.get('months_tracked', 0)}
 
 {model_context}
@@ -68,8 +68,10 @@ Provide a risk assessment based on this data."""
 
         if debt_service > 0.35:
             signal = "Debt burden is high. Avoid new loans and prioritize EMI reduction."
-        elif emergency_buffer < 3:
+        elif emergency_buffer is not None and emergency_buffer < 3:
             signal = "Emergency buffer is thin. Build savings before taking larger financial risks."
+        elif emergency_buffer is None:
+            signal = "Debt service is within the rule threshold. Supply liquid cash and essential spending to measure runway."
         else:
             signal = "Risk profile is manageable. Maintain EMI discipline and emergency reserves."
 

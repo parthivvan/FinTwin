@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState, useId } from 'react';
+import useReducedMotion from '../lib/useReducedMotion';
+import { useEffect, useRef, useState } from 'react';
 
 export default function FinancialHealthGauge({
   score = 78,
@@ -6,16 +7,18 @@ export default function FinancialHealthGauge({
   strokeWidth = 14,
   label = 'Financial Vitality',
 }) {
+  const reduced = useReducedMotion();
   const arcRef = useRef(null);
-  const gradientId = useId();
+
   const normalizedScore = Math.max(0, Math.min(100, Math.round(score)));
   const [displayScore, setDisplayScore] = useState(0);
 
   // Smooth numeric counter animation
   useEffect(() => {
-    let start = 0;
+    if (reduced) return;
+    const start = 0;
     const end = normalizedScore;
-    const duration = 1000;
+    const duration = 180;
     const startTime = performance.now();
     let animId;
 
@@ -32,7 +35,7 @@ export default function FinancialHealthGauge({
 
     animId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(animId);
-  }, [normalizedScore]);
+  }, [normalizedScore, reduced]);
 
   // Geometry calculations for a clean 240-degree open gauge
   const radius = (size - strokeWidth) / 2;
@@ -42,24 +45,20 @@ export default function FinancialHealthGauge({
   const strokeDashoffset = arcLength - (normalizedScore / 100) * arcLength;
 
   // Curated executive luminous tiers
-  let scoreColor = '#FFD700'; // Gold
-  let gradientStops = ['#FFC107', '#FFD700'];
+  let scoreColor = 'var(--success)';
   let tier = 'Optimal Vitality';
   let tierSub = 'Strong compounding surplus buffer';
 
   if (normalizedScore < 50) {
-    scoreColor = '#FF0000'; // Bright Red
-    gradientStops = ['#FF0000', '#FF3333'];
+    scoreColor = 'var(--danger)';
     tier = 'High Caution';
     tierSub = 'Elevated debt drag & low surplus';
   } else if (normalizedScore < 70) {
-    scoreColor = '#FFD700'; // Gold
-    gradientStops = ['#FFC107', '#FFD700'];
+    scoreColor = 'var(--warn)';
     tier = 'Moderate';
     tierSub = 'Stable baseline; optimize discretionary leaks';
   } else if (normalizedScore < 85) {
-    scoreColor = '#FFD700'; // Gold
-    gradientStops = ['#FFC107', '#FFD700'];
+    scoreColor = 'var(--success)';
     tier = 'Strong';
     tierSub = 'Healthy savings rate & prime credit';
   }
@@ -67,12 +66,16 @@ export default function FinancialHealthGauge({
   useEffect(() => {
     const arc = arcRef.current;
     if (!arc) return;
+    if (reduced) {
+      arc.style.strokeDashoffset = String(strokeDashoffset);
+      return;
+    }
     arc.style.strokeDashoffset = String(arcLength);
     const timeout = setTimeout(() => {
       arc.style.strokeDashoffset = String(strokeDashoffset);
     }, 60);
     return () => clearTimeout(timeout);
-  }, [arcLength, strokeDashoffset]);
+  }, [arcLength, strokeDashoffset, reduced]);
 
   const scoreFontSize = Math.max(24, Math.round(size * 0.19));
 
@@ -99,12 +102,7 @@ export default function FinancialHealthGauge({
           className="gauge-svg"
           style={{ overflow: 'visible' }}
         >
-          <defs>
-            <linearGradient id={gradientId} x1="0%" y1="100%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor={gradientStops[0]} />
-              <stop offset="100%" stopColor={gradientStops[1]} />
-            </linearGradient>
-          </defs>
+          
 
           {/* Background Track (Razor-sharp, non-blurry) */}
           <circle
@@ -112,7 +110,7 @@ export default function FinancialHealthGauge({
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke="var(--border-subtle, rgba(255,255,255,0.08))"
+            stroke="var(--border-subtle)"
             strokeWidth={strokeWidth}
             strokeDasharray={`${arcLength} ${circumference}`}
             strokeLinecap="round"
@@ -126,7 +124,7 @@ export default function FinancialHealthGauge({
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke={`url(#${gradientId})`}
+            stroke={scoreColor}
             strokeWidth={strokeWidth}
             strokeDasharray={`${arcLength} ${circumference}`}
             strokeDashoffset={strokeDashoffset}
@@ -134,7 +132,6 @@ export default function FinancialHealthGauge({
             transform={`rotate(150 ${size / 2} ${size / 2})`}
             className="gauge-meter-arc"
             style={{
-              filter: `drop-shadow(0 0 6px ${scoreColor}50)`,
               transition: 'stroke-dashoffset 1.1s cubic-bezier(0.16, 1, 0.3, 1)',
             }}
           />
@@ -167,15 +164,15 @@ export default function FinancialHealthGauge({
               letterSpacing: '-0.03em',
             }}
           >
-            {displayScore}
+            {reduced ? normalizedScore : displayScore}
           </span>
           <span
             className="gauge-max"
             style={{
-              fontSize: '0.7rem',
+              fontSize: 'var(--microtype)',
               color: 'var(--text-muted)',
               fontWeight: 600,
-              marginTop: '3px',
+              marginTop: 'var(--micro)',
               letterSpacing: '0.02em',
             }}
           >
@@ -184,16 +181,16 @@ export default function FinancialHealthGauge({
           <span
             className="gauge-tier-pill"
             style={{
-              fontSize: '0.66rem',
+              fontSize: 'var(--microtype)',
               fontWeight: 700,
               textTransform: 'uppercase',
               letterSpacing: '0.06em',
-              padding: '2px 9px',
-              borderRadius: '999px',
-              border: `1px solid ${scoreColor}40`,
+              padding: 'var(--micro) var(--s)',
+              borderRadius: 'var(--corner)',
+              border: `1px solid color-mix(in srgb, ${scoreColor} 35%, transparent)`,
               color: scoreColor,
-              background: `${scoreColor}14`,
-              marginTop: '5px',
+              background: `color-mix(in srgb, ${scoreColor} 10%, transparent)`,
+              marginTop: 'var(--u)',
             }}
           >
             {tier}
@@ -202,12 +199,12 @@ export default function FinancialHealthGauge({
       </div>
 
       {/* Label and Subtitle below gauge */}
-      <div className="gauge-info-col" style={{ textAlign: 'center', marginTop: '10px' }}>
+      <div className="gauge-info-col" style={{ textAlign: 'center', marginTop: 'var(--control-gap)' }}>
         <h4
           className="gauge-label"
           style={{
             fontFamily: 'var(--font-display)',
-            fontSize: '0.94rem',
+            fontSize: 'var(--body)',
             fontWeight: 700,
             color: 'var(--text-primary)',
             letterSpacing: '-0.01em',
@@ -218,9 +215,9 @@ export default function FinancialHealthGauge({
         <p
           className="gauge-sub"
           style={{
-            fontSize: '0.76rem',
+            fontSize: 'var(--tiny)',
             color: 'var(--text-secondary)',
-            marginTop: '3px',
+            marginTop: 'var(--micro)',
             lineHeight: 1.4,
             maxWidth: `${size + 30}px`,
           }}

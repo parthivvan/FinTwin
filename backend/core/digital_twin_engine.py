@@ -43,12 +43,9 @@ class FinancialDigitalTwinEngine:
             if prev_outflow > 0:
                 spending_trend = (curr_outflow - prev_outflow) / prev_outflow
 
-        emergency_buffer_months = 0.0
-        if monthly_outflow > 0:
-            emergency_buffer_months = (monthly_income * 3) / monthly_outflow
-
         return {
             "monthly_income": monthly_income,
+            "emi_monthly": latest.emi_monthly,
             "monthly_outflow": monthly_outflow,
             "monthly_surplus": monthly_surplus,
             "savings_rate": savings_rate,
@@ -58,7 +55,7 @@ class FinancialDigitalTwinEngine:
             "passive_income": passive_income,
             "spending_trend": spending_trend,
             "months_tracked": len(months),
-            "emergency_buffer_months": emergency_buffer_months,
+            "emergency_buffer_months": None,
             "average_misc": sum(m.miscellaneous_charges for m in months) / len(months),
         }
 
@@ -74,7 +71,7 @@ class FinancialDigitalTwinEngine:
             "passive_income": 0,
             "spending_trend": 0,
             "months_tracked": 0,
-            "emergency_buffer_months": 0,
+            "emergency_buffer_months": None,
             "average_misc": 0,
         }
 

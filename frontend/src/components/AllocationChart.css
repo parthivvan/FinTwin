@@ -1,0 +1,110 @@
+.allocation {
+  margin: 0;
+  container: allocation / inline-size;
+  width: 100%;
+}
+.allocation-body {
+  display: grid;
+  align-items: center;
+  gap: var(--m);
+  padding-block: var(--s);
+}
+.allocation-plot {
+  position: relative;
+  justify-self: center;
+  width: min(100%, var(--chart-small));
+  aspect-ratio: 1;
+  container-type: inline-size;
+}
+.allocation-total {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  color: var(--text-secondary);
+  font-size: var(--small);
+  pointer-events: none;
+}
+.allocation-total strong {
+  font: 600 var(--chart-centre) var(--font-mono);
+  color: var(--text-primary);
+  letter-spacing: -0.04em;
+  max-width: 62%;
+  overflow-wrap: anywhere;
+}
+.allocation-list {
+  min-width: 0;
+}
+body .allocation-list button {
+  display: grid;
+  width: 100%;
+  align-items: center;
+  grid-template-columns: var(--s) 1fr auto auto;
+  gap: var(--s);
+  padding: var(--sm) var(--u);
+  text-align: left;
+  border: 0;
+  border-bottom: var(--hair);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--small);
+  font-weight: 500;
+}
+body .allocation-list button:is(:hover, [aria-pressed='true']) {
+  background: var(--accent-soft);
+}
+.allocation-list i {
+  width: var(--s);
+  height: var(--sm);
+}
+.allocation-list small {
+  font: 400 var(--tiny) var(--font-mono);
+  color: var(--text-secondary);
+}
+.allocation-list strong {
+  font: 500 var(--small) var(--font-mono);
+  text-align: right;
+  min-width: 8ch;
+}
+.allocation figcaption {
+  color: var(--danger);
+  font-size: var(--small);
+  padding-block: var(--s);
+}
+@container allocation (min-width: 580px) {
+  .allocation-body {
+    grid-template-columns: 42% 1fr;
+    gap: var(--xl);
+  }
+  .allocation-plot {
+    width: min(100%, var(--chart-large));
+  }
+  body .allocation-list button {
+    padding: var(--m) var(--s);
+  }
+  .allocation-list strong {
+    font-size: var(--base);
+  }
+}
+@container allocation (max-width: 292px) {
+  body .allocation-list button {
+    grid-template-columns: var(--s) 1fr auto;
+    row-gap: 0;
+  }
+  .allocation-list small {
+    grid-column: 2;
+  }
+  .allocation-list strong {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}
+body .chat-studio-page .chart-display-container:has(.allocation) {
+  height: auto !important;
+  flex-shrink: 0;
+}
+body .dashboard-page .dashboard-chart-content:has(.allocation) {
+  height: auto;
+  overflow: visible;
+}

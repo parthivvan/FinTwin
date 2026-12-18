@@ -46,7 +46,6 @@ class UserResponse(BaseModel):
 
 @router.post("/register", response_model=Token)
 async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db_session)):
-    print(f"[DEBUG] Register: email={user_data.email}")
     existing_user = await get_user_by_email(db, user_data.email)
     if existing_user:
         raise HTTPException(
@@ -55,7 +54,6 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db_sess
         )
 
     user = await create_user(db, user_data.email, user_data.name, user_data.password)
-    print(f"[DEBUG] Created user: {user.id}")
     access_token = create_access_token(
         data={"sub": user.id},
         expires_delta=timedelta(minutes=settings.jwt_expiration_minutes)

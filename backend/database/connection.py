@@ -42,16 +42,17 @@ async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         if settings.db_connection_string.startswith("sqlite"):
-            try:
-                from sqlalchemy import text
-                await conn.execute(text("ALTER TABLE financial_months ADD COLUMN transactions TEXT DEFAULT '[]'"))
-            except Exception:
-                pass
-            try:
-                from sqlalchemy import text
-                await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN conversation_id CHAR(36)"))
-            except Exception:
-                pass
+            from sqlalchemy import inspect, text
+
+            def existing_columns(sync_conn, table):
+                return {column["name"] for column in inspect(sync_conn).get_columns(table)}
+
+            for table, column, ddl in [
+                ("financial_months", "transactions", "ALTER TABLE financial_months ADD COLUMN transactions TEXT DEFAULT '[]'"),
+                ("chat_messages", "conversation_id", "ALTER TABLE chat_messages ADD COLUMN conversation_id CHAR(36)"),
+            ]:
+                if column not in await conn.run_sync(existing_columns, table):
+                    await conn.execute(text(ddl))
 
 
 async def close_db():

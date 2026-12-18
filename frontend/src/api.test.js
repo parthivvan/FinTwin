@@ -3,7 +3,6 @@ import {
   toBackendMonth,
   getLocalSampleStatement,
   localParseStatement,
-  fetchSampleStatementAPI,
 } from './api';
 
 describe('API Ingestion & Data Transformation Utilities', () => {

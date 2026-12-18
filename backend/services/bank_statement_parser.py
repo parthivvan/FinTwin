@@ -2,6 +2,8 @@ import io
 import re
 import csv
 import logging
+import math
+from services.excel_statement import PasswordRequired, WorkbookError, statement_rows
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple
 from pypdf import PdfReader
@@ -90,7 +92,7 @@ def sanitize_pii(text: str) -> str:
 
 
 class BankStatementParser:
-    """End-to-end parser for Indian Bank PDFs (SBI, HDFC, ICICI, Axis, Kotak, etc.) and UPI CSVs."""
+    """End-to-end parser for Indian Bank PDFs (SBI, HDFC, ICICI, Axis, Kotak, etc.) and CSV or Excel statements."""
 
     def verify_balance_continuity(self, transactions: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Verifies running balance continuity across consecutive transactions.
@@ -572,6 +574,92 @@ class BankStatementParser:
         }
 
 
+    @staticmethod
+    def _match_columns(headers):
+        columns = {}
+        for i, header in enumerate(headers):
+            name = header.strip().lower()
+            if any(k in name for k in ("date", "time", "txn_dt")):
+                key = "date"
+            elif any(k in name for k in ("narration", "description", "particulars", "remarks",
+                                         "details", "merchant", "paid to", "receiver", "payee")):
+                key = "narration"
+            elif "type" in name or re.search(r"(dr|debit)[\W_]*(cr|credit)|(cr|credit)[\W_]*(dr|debit)", name):
+                key = "type"
+            elif "balance" in name or "bal" in name:
+                continue
+            elif re.search(r"debit|withdrawal|\bdr\b", name):
+                key = "debit"
+            elif re.search(r"credit|deposit|\bcr\b", name):
+                key = "credit"
+            elif any(k in name for k in ("amount", "amt", "total")):
+                key = "amount"
+            elif any(k in name for k in ("ref", "utr", "upi", "txn id", "cheque")):
+                key = "ref"
+            else:
+                continue
+            columns.setdefault(key, i)
+        return columns
+
+    @staticmethod
+    def _table_transactions(rows, *, require_date=False):
+        transactions = []
+        for row in rows:
+            raw_date = row.get("date", "")
+            dt = parse_indian_date(raw_date)
+            if require_date and not dt:
+                continue
+            narration = row.get("narration") or "Transaction"
+            raw_amt = row.get("amount", "")
+            txn_type = row.get("type", "").strip().lower()
+            credit = clean_amount(row.get("credit"))
+            debit = clean_amount(row.get("debit"))
+            if credit or debit:
+                amount = credit or debit
+                is_credit = credit > 0
+            else:
+                amount = clean_amount(raw_amt)
+                if txn_type in ("cr", "credit", "income", "received", "deposit", "credited"):
+                    is_credit = True
+                elif txn_type in ("dr", "debit", "expense", "paid", "withdrawal", "debited"):
+                    is_credit = False
+                elif "+" in raw_amt or raw_amt.lower().endswith("cr"):
+                    is_credit = True
+                elif "-" in raw_amt or raw_amt.lower().endswith("dr"):
+                    is_credit = False
+                else:
+                    is_credit = bool(re.search(r"(?i)\b(received|credited|refund|salary|dividend)\b", narration))
+
+            if amount > 0 and math.isfinite(amount):
+                transactions.append({
+                    "date": dt.strftime("%Y-%m-%d") if dt else raw_date,
+                    "month": dt.strftime("%Y-%m") if dt else "2024-04",
+                    "narration": narration.strip(),
+                    "type": "credit" if is_credit else "debit",
+                    "amount": amount,
+                    "reference": row.get("ref", ""),
+                })
+        return transactions
+
+    def parse_excel(self, data, *, legacy, password=None):
+        try:
+            rows = statement_rows(data, legacy, self._match_columns, password)
+            transactions = self._table_transactions(rows, require_date=True)
+        except PasswordRequired as exc:
+            return {
+                "status": "invalid_password" if password else "password_required",
+                "bank_detected": "Excel workbook",
+                "message": str(exc),
+            }
+        except WorkbookError as exc:
+            return {"status": "error", "message": str(exc)}
+        except Exception:
+            return {"status": "error", "message": "Cannot read Excel workbook. Check the file and its encryption format."}
+        if not transactions:
+            return {"status": "error", "message": "No valid Excel transactions found. Include Date and Amount or separate Debit and Credit columns on a visible sheet."}
+        return {"status": "success", "bank_detected": "Excel statement",
+                "transaction_count": len(transactions), "transactions": transactions}
+
     def parse_csv(self, file_content: str) -> Dict[str, Any]:
         """Parses bank or UPI CSV files (PhonePe, Google Pay, Paytm, standard bank CSVs)."""
         try:
@@ -590,80 +678,12 @@ class BankStatementParser:
             except Exception:
                 delimiter = ","
 
-            reader = csv.DictReader(lines, delimiter=delimiter)
-            fieldnames = [f.strip() for f in (reader.fieldnames or [])]
-
-            # Find matching column names case-insensitively
-            col_map = {}
-            for col in fieldnames:
-                c_low = col.lower()
-                if not col_map.get("date") and any(k in c_low for k in ["date", "time", "txn_dt"]):
-                    col_map["date"] = col
-                elif not col_map.get("narration") and any(
-                    k in c_low for k in ["narration", "description", "particulars", "remarks", "details", "merchant", "paid to", "receiver"]
-                ):
-                    col_map["narration"] = col
-                elif not col_map.get("amount") and any(
-                    k in c_low for k in ["amount", "txn_amount", "amt", "total"]
-                ) and not any(k in c_low for k in ["balance", "bal"]):
-                    col_map["amount"] = col
-                elif not col_map.get("debit") and any(k in c_low for k in ["debit", "withdrawal", "dr"]):
-                    col_map["debit"] = col
-                elif not col_map.get("credit") and any(k in c_low for k in ["credit", "deposit", "cr"]):
-                    col_map["credit"] = col
-                elif not col_map.get("type") and any(k in c_low for k in ["type", "transaction type", "dr_cr", "cr_dr"]):
-                    col_map["type"] = col
-                elif not col_map.get("ref") and any(k in c_low for k in ["ref", "utr", "upi", "txn id", "cheque"]):
-                    col_map["ref"] = col
-
-            transactions = []
-            for row in reader:
-                # 1. Parse date
-                raw_date = row.get(col_map.get("date", "")) or ""
-                dt = parse_indian_date(raw_date)
-                iso_date = dt.strftime("%Y-%m-%d") if dt else raw_date
-                month_key = dt.strftime("%Y-%m") if dt else "2024-04"
-
-                # 2. Parse narration
-                narration = row.get(col_map.get("narration", "")) or "Transaction"
-
-                # 3. Parse Amount & Type
-                txn_type = "debit"
-                amount = 0.0
-
-                if "debit" in col_map and "credit" in col_map:
-                    dr_amt = clean_amount(row.get(col_map["debit"]))
-                    cr_amt = clean_amount(row.get(col_map["credit"]))
-                    if cr_amt > 0:
-                        txn_type = "credit"
-                        amount = cr_amt
-                    else:
-                        txn_type = "debit"
-                        amount = dr_amt
-                elif "amount" in col_map:
-                    raw_amt = str(row.get(col_map["amount"], ""))
-                    amount = clean_amount(raw_amt)
-                    raw_type = str(row.get(col_map.get("type", ""), "")).lower()
-                    if "credit" in raw_type or "cr" in raw_type or "+" in raw_amt:
-                        txn_type = "credit"
-                    elif "debit" in raw_type or "dr" in raw_type or "-" in raw_amt:
-                        txn_type = "debit"
-                    else:
-                        # Guess from narration
-                        if re.search(r"(?i)\b(received|credited|refund|salary|dividend)\b", narration):
-                            txn_type = "credit"
-                        else:
-                            txn_type = "debit"
-
-                if amount > 0:
-                    transactions.append({
-                        "date": iso_date,
-                        "month": month_key,
-                        "narration": narration.strip(),
-                        "type": txn_type,
-                        "amount": amount,
-                        "reference": row.get(col_map.get("ref", ""), ""),
-                    })
+            reader = csv.reader(lines, delimiter=delimiter)
+            columns = self._match_columns(next(reader))
+            transactions = self._table_transactions(
+                {key: row[i] for key, i in columns.items() if i < len(row)}
+                for row in reader
+            )
 
             verification = self.verify_balance_continuity(transactions)
 
@@ -756,6 +776,7 @@ class BankStatementParser:
         file_bytes: bytes,
         filename: str,
         password: Optional[str] = None,
+        user_adaptive_rules: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """Unified ingestion pipeline: Detect format -> Parse -> Categorize -> Aggregate."""
         is_pdf = filename.lower().endswith(".pdf")
@@ -769,10 +790,12 @@ class BankStatementParser:
             except UnicodeDecodeError:
                 text_content = file_bytes.decode("latin-1", errors="ignore")
             parse_res = self.parse_csv(text_content)
+        elif filename.lower().endswith((".xlsx", ".xls")):
+            parse_res = self.parse_excel(file_bytes, legacy=filename.lower().endswith(".xls"), password=password)
         else:
             return {
                 "status": "error",
-                "message": "Unsupported file format. Please upload a PDF bank statement or a CSV export.",
+                "message": "Unsupported file format. Please upload a PDF, CSV or Excel statement.",
             }
 
         # Handle password required or parse errors
@@ -787,7 +810,9 @@ class BankStatementParser:
             }
 
         # Step 2: Categorization (Hybrid Regex + Groq AI)
-        categorized_txns = await categorizer.categorize_transactions(raw_txns)
+        categorized_txns = await categorizer.categorize_transactions(
+            raw_txns, user_adaptive_rules=user_adaptive_rules
+        )
 
         # Step 3: Monthly Roll-up Aggregation
         monthly_aggregates = self.aggregate_monthly(categorized_txns)
